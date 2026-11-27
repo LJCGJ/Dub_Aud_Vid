@@ -32,7 +32,9 @@ jobs:
       matrix:
         include:
           - name: windows-x64
-            os: windows-latest
+            # windows-2022 fixo: a imagem windows-latest passou ao Visual Studio 18
+            # (MSVC 14.52), que não compila o espeak-ng (__has_include_next).
+            os: windows-2022
             target: x86_64-pc-windows-msvc
             # Vulkan: whisper em qualquer GPU (NVIDIA/AMD/Intel) sem CUDA instalado.
             # DirectML: voz (Piper) em qualquer GPU. Ambos caem para CPU se não houver GPU.

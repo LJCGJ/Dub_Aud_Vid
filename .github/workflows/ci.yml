@@ -22,7 +22,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        # windows-2022 fixo: a imagem windows-latest passou ao Visual Studio 18
+        # (MSVC 14.52), que não compila o espeak-ng (__has_include_next).
+        os: [ubuntu-22.04, windows-2022, macos-latest]
     steps:
       - uses: actions/checkout@v4
 
