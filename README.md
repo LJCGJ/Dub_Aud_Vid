@@ -287,6 +287,11 @@ voz invalida só os áudios que dependiam dele. No teste com dois personagens
 corrigir uma fala e 1 ao trocar uma tradução. Os arquivos são JSON e podem ser
 editados à mão; o Dub confere a consistência ao abrir.
 
+No app de desktop, o mesmo cadastro aparece em **Personagens e falas** ao fim
+de cada dublagem (ou em *Abrir projeto…*): nome e voz de cada personagem,
+quantas falas ele tem, as falas que esperam revisão em destaque, a tradução de
+cada fala editável e o botão **Redublar**.
+
 **Sem diarização, no máximo duas vozes:** uma masculina e uma feminina, e a
 segunda só aparece se tiver ao menos 3 trechos e 20% do tempo — um único
 personagem não troca de voz no meio do vídeo.

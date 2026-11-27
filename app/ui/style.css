@@ -138,3 +138,25 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 13px;
 .prose p { line-height: 1.55; }
 
 body.dragging::after { content: "Solte o vídeo aqui"; position: fixed; inset: 12px; border: 2px dashed var(--accent); border-radius: 16px; display: grid; place-items: center; font-size: 22px; background: rgba(15,17,23,0.85); pointer-events: none; }
+
+/* projeto: personagens e falas */
+.actions.spread { justify-content: space-between; align-items: center; }
+.project-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.project-head h2 { margin-bottom: 4px; }
+.project-head p { margin: 0; }
+table.cast { width: 100%; border-collapse: collapse; margin: 14px 0 6px; }
+table.cast th { text-align: left; font-weight: 500; font-size: 12px; color: var(--muted); padding: 0 8px 6px 0; }
+table.cast td { padding: 5px 8px 5px 0; vertical-align: middle; }
+table.cast td.num { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+table.cast input[type="text"], table.cast select, .lines input[type="text"], .lines select { padding: 7px 10px; }
+.card h3 { font-size: 14px; margin: 18px 0 4px; }
+.lines { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.line { display: grid; grid-template-columns: 52px minmax(0, 1fr) 190px auto; gap: 8px; align-items: center; }
+.line .when { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
+.line .when small { display: block; font-size: 11px; }
+.line.review .when { color: var(--warn); }
+.line .src { grid-column: 2 / -1; font-size: 12px; color: var(--muted); margin-top: -3px; }
+.tag-ok { color: var(--ok, #4ade80); }
+.tag-warn { color: var(--warn); }
+#project-all { margin-top: 16px; }
+#project-all summary { cursor: pointer; color: var(--muted); }

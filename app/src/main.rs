@@ -44,6 +44,9 @@ fn main() {
             commands::open_path,
             commands::reveal_path,
             commands::voices_available,
+            commands::project_open,
+            commands::project_edit,
+            commands::project_redub,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o app");

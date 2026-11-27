@@ -71,7 +71,8 @@
           </div>
         </label>
 
-        <div class="actions">
+        <div class="actions spread">
+          <button id="open-project" class="btn ghost" title="Revisar personagens e redublar um vídeo já dublado">Abrir projeto…</button>
           <button id="start" class="btn primary large">Dublar</button>
         </div>
       </div>
@@ -117,6 +118,36 @@
           <button id="new-job" class="btn ghost">Nova dublagem</button>
         </div>
         <p id="result-warn" class="callout warn hidden"></p>
+      </div>
+
+      <!-- projeto: personagens, falas e redublagem -->
+      <div class="card hidden" id="project-card">
+        <div class="project-head">
+          <div>
+            <h2>Personagens e falas</h2>
+            <p id="project-title" class="muted"></p>
+          </div>
+          <div class="actions row">
+            <button id="project-add" class="btn small">Novo personagem</button>
+            <button id="project-redub" class="btn primary">Redublar</button>
+            <button id="project-close" class="btn ghost small hidden">Fechar</button>
+          </div>
+        </div>
+        <p id="project-hint" class="muted">Trocar o nome não refaz áudio. Trocar a voz refaz só as falas daquele personagem; corrigir ou reescrever uma fala refaz só ela.</p>
+        <table class="cast">
+          <thead><tr><th>Personagem</th><th>Voz em português</th><th>Falas</th><th>Identificação</th></tr></thead>
+          <tbody id="project-cast"></tbody>
+        </table>
+        <div id="project-review-box" class="hidden">
+          <h3>Falas sem certeza do personagem</h3>
+          <p class="muted">A dublagem deixou cada uma com o personagem mais parecido. Corrija o personagem ou confirme que está certo.</p>
+          <div id="project-review" class="lines"></div>
+        </div>
+        <details id="project-all">
+          <summary>Todas as falas</summary>
+          <div id="project-lines" class="lines"></div>
+        </details>
+        <p id="project-status" class="callout warn hidden"></p>
       </div>
 
       <div class="card hidden error" id="error-card">

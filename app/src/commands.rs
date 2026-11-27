@@ -230,6 +230,136 @@ pub fn reveal_path(app: AppHandle, path: String) -> CmdResult<()> {
     app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
 }
 
+// --- projeto: personagens, falas e redublagem --------------------------------------
+
+#[derive(Serialize)]
+pub struct VoiceView {
+    name: String,
+    female: bool,
+}
+
+#[derive(Serialize)]
+pub struct LineView {
+    segment_id: String,
+    number: usize,
+    start: f64,
+    text: String,
+    source: String,
+    character_id: Option<String>,
+    needs_review: bool,
+    similarity: Option<f32>,
+    singing: bool,
+}
+
+/// O que a tela de personagens mostra de um projeto.
+#[derive(Serialize)]
+pub struct ProjectView {
+    dir: PathBuf,
+    title: String,
+    output: Option<PathBuf>,
+    characters: Vec<dub_runtime::CharacterSummary>,
+    lines: Vec<LineView>,
+    voices: Vec<VoiceView>,
+}
+
+/// Uma edição no cadastro do projeto.
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ProjectEdit {
+    Rename { character: String, name: String },
+    Voice { character: String, voice: String },
+    Assign { line: String, character: String },
+    Confirm { line: String },
+    Text { line: String, text: String },
+    Add { name: String, voice: Option<String> },
+}
+
+fn project_view(p: &dub_runtime::Project) -> ProjectView {
+    ProjectView {
+        dir: p.dir.clone(),
+        title: p.meta.title.clone(),
+        output: p.meta.output.clone(),
+        characters: p.summaries(),
+        lines: p
+            .lines
+            .iter()
+            .map(|l| LineView {
+                segment_id: l.segment_id.clone(),
+                number: l.segment.index + 1,
+                start: l.segment.start,
+                text: l.segment.target_text.clone().unwrap_or_default(),
+                source: l.segment.source_text.clone(),
+                character_id: l.character_id.clone(),
+                needs_review: l.needs_review(),
+                similarity: l.segment.speaker_similarity,
+                singing: l.segment.is_singing(),
+            })
+            .collect(),
+        voices: dub_runtime::installed_voices()
+            .into_iter()
+            .map(|name| VoiceView { female: dub_runtime::voices::gender_of(&name) == dub_core::Gender::Female, name })
+            .collect(),
+    }
+}
+
+#[tauri::command]
+pub fn project_open(dir: PathBuf) -> CmdResult<ProjectView> {
+    dub_runtime::Project::load(&dir).map(|p| project_view(&p)).map_err(|e| format!("{e:#}"))
+}
+
+/// Aplica uma edição e devolve o projeto atualizado. Nenhuma edição gera
+/// áudio: isso é com a redublagem, que refaz só o que a edição invalidou.
+#[tauri::command]
+pub fn project_edit(dir: PathBuf, edit: ProjectEdit) -> CmdResult<ProjectView> {
+    let run = || -> anyhow::Result<ProjectView> {
+        let mut p = dub_runtime::Project::load(&dir)?;
+        let known = dub_runtime::installed_voices();
+        match &edit {
+            ProjectEdit::Rename { character, name } => p.rename(character, name)?,
+            ProjectEdit::Voice { character, voice } => p.set_voice(character, voice, &known)?,
+            ProjectEdit::Assign { line, character } => p.assign(line, character)?,
+            ProjectEdit::Confirm { line } => p.confirm(line)?,
+            ProjectEdit::Text { line, text } => p.set_text(line, text)?,
+            ProjectEdit::Add { name, voice } => {
+                p.add_character(name, voice.as_deref(), &known)?;
+            }
+        }
+        p.save()?;
+        Ok(project_view(&p))
+    };
+    run().map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn project_redub(app: AppHandle, state: State<'_, AppState>, dir: PathBuf) -> CmdResult<()> {
+    {
+        let job = state.job.lock().map_err(|_| "estado inconsistente")?;
+        if job.is_some() {
+            return Err("já existe uma dublagem em andamento".into());
+        }
+    }
+    let force_cpu = state.settings.lock().map_err(|_| "estado inconsistente")?.force_cpu;
+    let cancel = Arc::new(AtomicBool::new(false));
+    *state.job.lock().map_err(|_| "estado inconsistente")? = Some(RunningJob { cancel: cancel.clone() });
+    let req = dub_runtime::RedubRequest { project: dir, output: None, force_cpu };
+    std::thread::Builder::new()
+        .name("dub-redub".into())
+        .spawn(move || {
+            let app_ev = app.clone();
+            let result = dub_runtime::run_redub(&req, cancel, |ev| {
+                let _ = app_ev.emit("job-event", &ev);
+            });
+            if let Err(e) = result {
+                let _ = app.emit("job-event", JobEvent::Error { message: format!("{e:#}") });
+            }
+            if let Ok(mut j) = app.state::<AppState>().job.lock() {
+                *j = None;
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 // --- helpers --------------------------------------------------------------------
 
 /// Pasta de trabalho do app (arquivos intermediários), fora da pasta de saída.

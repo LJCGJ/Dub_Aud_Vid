@@ -203,6 +203,7 @@ $("#reveal-video").addEventListener("click", () => lastResult && invoke("reveal_
 $("#open-srt").addEventListener("click", () => lastResult && invoke("open_path", { path: lastResult.srt }));
 
 function backToForm() {
+  $("#project-card").classList.add("hidden");
   $("#progress-card").classList.add("hidden");
   $("#result-card").classList.add("hidden");
   $("#error-card").classList.add("hidden");
@@ -300,11 +301,150 @@ function showResult(r) {
   if (r.rushed_segments > 0) {
     notes.push(`${r.rushed_segments} fala(s) ficaram aceleradas acima de 1,25× porque a tradução é bem mais longa que o original. Se soar corrido, aumente a "aceleração máxima" em Configurações ou use uma voz mais lenta.`);
   }
+  if (r.reused_segments > 0) {
+    notes.push(`${r.synthesized_segments} fala(s) gerada(s) de novo e ${r.reused_segments} reaproveitada(s), porque nada mudou nelas.`);
+  }
+  const doubtful = r.segments.filter((x) => x.speaker_status && x.speaker_status !== "confirmed").length;
+  if (doubtful > 0) {
+    notes.push(`${doubtful} fala(s) ficaram sem certeza do personagem: confira em "Personagens e falas".`);
+  }
+  loadProject(r.work_dir, false);
   if (notes.length) {
     warn.textContent = notes.join(" ");
     warn.classList.remove("hidden");
   } else warn.classList.add("hidden");
 }
+
+// ---------- projeto: personagens, falas e redublagem ----------
+let project = null;
+let projectDirty = false;
+
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+
+async function loadProject(dir, standalone) {
+  try {
+    project = await invoke("project_open", { dir });
+  } catch (e) {
+    project = null;
+    $("#project-card").classList.add("hidden");
+    if (standalone) showError(String(e));
+    return;
+  }
+  projectDirty = false;
+  $("#project-close").classList.toggle("hidden", !standalone);
+  renderProject();
+  $("#project-card").classList.remove("hidden");
+}
+
+function characterOptions(selected) {
+  return project.characters
+    .map((c) => `<option value="${esc(c.character_id)}" ${c.character_id === selected ? "selected" : ""}>${esc(c.name)}</option>`)
+    .join("");
+}
+
+function lineRow(l, review) {
+  const sim = l.similarity != null ? `semelhança ${l.similarity.toFixed(2)}` : "curta demais para medir";
+  const who = l.singing
+    ? `<span class="muted">♪ canto (voz original)</span>`
+    : `<select data-line-character="${esc(l.segment_id)}">${characterOptions(l.character_id)}</select>`;
+  const extra = review
+    ? `<button class="btn small" data-line-confirm="${esc(l.segment_id)}" title="${esc(sim)}">Está certo</button>`
+    : `<span class="muted">${l.needs_review ? "⚠" : ""}</span>`;
+  return `<div class="line ${l.needs_review ? "review" : ""}">
+    <div class="when">${clock(l.start)}<small>fala ${l.number}</small></div>
+    <input type="text" value="${esc(l.text)}" data-line-text="${esc(l.segment_id)}" ${l.singing ? "disabled" : ""} spellcheck="false" />
+    ${who}${extra}
+    <div class="src">${esc(l.source)}${review ? " · " + esc(sim) : ""}</div>
+  </div>`;
+}
+
+function renderProject() {
+  const p = project;
+  $("#project-title").textContent = `${p.title} · ${p.lines.length} falas · ${p.dir}`;
+  const voices = (sel) =>
+    (sel && !p.voices.some((v) => v.name === sel) ? `<option value="${esc(sel)}" selected>${esc(sel)} (não instalada)</option>` : "") +
+    p.voices.map((v) => `<option value="${esc(v.name)}" ${v.name === sel ? "selected" : ""}>${esc(v.name)} ${v.female ? "♀" : "♂"}</option>`).join("");
+  $("#project-cast").innerHTML = p.characters
+    .map(
+      (c) => `<tr>
+      <td><input type="text" value="${esc(c.name)}" data-character-name="${esc(c.character_id)}" spellcheck="false" /></td>
+      <td><select data-character-voice="${esc(c.character_id)}">${c.voice_id ? "" : '<option value="" selected>(a dublagem escolhe)</option>'}${voices(c.voice_id)}</select></td>
+      <td class="num">${c.lines} · ${c.seconds.toFixed(0)}s</td>
+      <td>${c.needs_review ? `<span class="tag-warn">⚠ ${c.needs_review} para revisar</span>` : '<span class="tag-ok">✓ confirmado</span>'}</td>
+    </tr>`
+    )
+    .join("");
+  const review = p.lines.filter((l) => l.needs_review);
+  $("#project-review-box").classList.toggle("hidden", review.length === 0);
+  $("#project-review").innerHTML = review.map((l) => lineRow(l, true)).join("");
+  $("#project-lines").innerHTML = p.lines.map((l) => lineRow(l, false)).join("");
+  const st = $("#project-status");
+  st.classList.toggle("hidden", !projectDirty);
+  if (projectDirty) st.textContent = "Há alterações que mudam o áudio. Clique em Redublar: só as falas afetadas são geradas de novo.";
+}
+
+async function editProject(edit, changesAudio) {
+  if (!project) return;
+  try {
+    project = await invoke("project_edit", { dir: project.dir, edit });
+    if (changesAudio) projectDirty = true;
+  } catch (e) {
+    const st = $("#project-status");
+    st.textContent = String(e);
+    st.classList.remove("hidden");
+    project = await invoke("project_open", { dir: project.dir }).catch(() => project);
+    renderProject();
+    st.textContent = String(e);
+    st.classList.remove("hidden");
+    return;
+  }
+  renderProject();
+}
+
+$("#project-card").addEventListener("change", (ev) => {
+  const d = ev.target.dataset;
+  const v = ev.target.value;
+  if (d.characterName) editProject({ op: "rename", character: d.characterName, name: v }, false);
+  else if (d.characterVoice && v) editProject({ op: "voice", character: d.characterVoice, voice: v }, true);
+  else if (d.lineCharacter) editProject({ op: "assign", line: d.lineCharacter, character: v }, true);
+  else if (d.lineText) editProject({ op: "text", line: d.lineText, text: v }, true);
+});
+$("#project-card").addEventListener("click", (ev) => {
+  const d = ev.target.dataset;
+  if (d.lineConfirm) editProject({ op: "confirm", line: d.lineConfirm }, false);
+});
+$("#project-add").addEventListener("click", () =>
+  editProject({ op: "add", name: `Personagem ${project.characters.length + 1}`, voice: null }, false)
+);
+$("#project-close").addEventListener("click", () => {
+  $("#project-card").classList.add("hidden");
+  backToForm();
+});
+$("#open-project").addEventListener("click", async () => {
+  const dir = await invoke("pick_folder");
+  if (!dir) return;
+  $("#form-card").classList.add("hidden");
+  $("#result-card").classList.add("hidden");
+  $("#error-card").classList.add("hidden");
+  await loadProject(dir, true);
+});
+$("#project-redub").addEventListener("click", async () => {
+  if (!project) return;
+  resetProgress();
+  // A redublagem parte das falas guardadas: só voz, ajuste e mixagem.
+  ["separate", "transcribe", "diarize", "translate"].forEach((s) => $(`#stages li[data-stage=${s}]`)?.classList.add("skipped"));
+  $("#result-card").classList.add("hidden");
+  $("#error-card").classList.add("hidden");
+  $("#project-card").classList.add("hidden");
+  $("#progress-card").classList.remove("hidden");
+  $("#job-title").textContent = project.title;
+  try {
+    await invoke("project_redub", { dir: project.dir });
+  } catch (e) {
+    showError(String(e));
+  }
+});
 
 function showError(msg) {
   $("#progress-card").classList.add("hidden");
