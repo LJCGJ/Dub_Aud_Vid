@@ -62,7 +62,7 @@ impl Default for Settings {
             performance: dub_core::Performance::Balanced,
             device_mode: dub_core::DeviceMode::Auto,
             separate: true,
-            diarize: false,
+            diarize: true,
             open_when_done: true,
         }
     }
@@ -119,7 +119,7 @@ pub fn export_resource_env(res: &Path) {
     // o dub_core::paths cai para %LOCALAPPDATA%\dub quando não consegue gravar.
     if std::env::var_os("DUB_MODELS_DIR").is_none() && res.join("models").is_dir() {
         // Só usa como pasta de modelos se já houver algo nela (bundle com modelos).
-        let has_any = ["whisper", "voices", "translate", "separate", "kokoro"]
+        let has_any = ["whisper", "voices", "translate", "separate", "kokoro", "speaker"]
             .iter()
             .any(|k| std::fs::read_dir(res.join("models").join(k)).map(|mut d| d.next().is_some()).unwrap_or(false));
         if has_any {

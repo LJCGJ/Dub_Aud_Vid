@@ -165,22 +165,45 @@ impl VoiceCandidate {
 /// semitons). Resultado: cada falante ganha uma voz, como no YouTube.
 pub struct VoiceRouter {
     pub candidates: Vec<VoiceCandidate>,
+    /// Voz já dada a cada falante: o personagem mantém a mesma voz do começo
+    /// ao fim, e dois personagens só dividem uma voz quando o elenco acaba.
+    cast: std::sync::Mutex<std::collections::HashMap<String, usize>>,
 }
 
 impl VoiceRouter {
-    fn pick(&self, gender: Option<Gender>, f0: Option<f32>) -> &VoiceCandidate {
-        let same: Vec<&VoiceCandidate> = match gender {
-            Some(g) => self.candidates.iter().filter(|c| c.gender == g).collect(),
-            None => self.candidates.iter().collect(),
-        };
-        let pool = if same.is_empty() { self.candidates.iter().collect() } else { same };
-        match f0 {
-            Some(f) => pool
-                .into_iter()
-                .min_by(|a, b| (a.f0.ln() - f.ln()).abs().partial_cmp(&(b.f0.ln() - f.ln()).abs()).unwrap())
-                .expect("há candidatas"),
-            None => pool[0],
+    pub fn new(candidates: Vec<VoiceCandidate>) -> Self {
+        Self { candidates, cast: Default::default() }
+    }
+
+    /// Índice da candidata para um trecho. Com falante identificado, a escolha
+    /// é feita uma vez por falante: entre as vozes do mesmo gênero ainda sem
+    /// dono, a de tom mais próximo; se todas têm dono, a mais próxima.
+    fn pick_index(&self, speaker: Option<&str>, gender: Option<Gender>, f0: Option<f32>) -> usize {
+        let mut cast = self.cast.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = speaker.and_then(|s| cast.get(s).copied()) {
+            return i;
         }
+        let same: Vec<usize> = match gender {
+            Some(g) => (0..self.candidates.len()).filter(|i| self.candidates[*i].gender == g).collect(),
+            None => (0..self.candidates.len()).collect(),
+        };
+        let pool: Vec<usize> = if same.is_empty() { (0..self.candidates.len()).collect() } else { same };
+        let dist = |i: usize| match f0 {
+            Some(f) => (self.candidates[i].f0.ln() - f.ln()).abs(),
+            None => 0.0,
+        };
+        let nearest = |ids: &[usize]| ids.iter().copied().min_by(|a, b| dist(*a).partial_cmp(&dist(*b)).unwrap());
+        let free: Vec<usize> = pool.iter().copied().filter(|i| !cast.values().any(|v| v == i)).collect();
+        let chosen = nearest(&free).or_else(|| nearest(&pool)).unwrap_or(0);
+        if let Some(s) = speaker {
+            cast.insert(s.to_string(), chosen);
+            tracing::info!(falante = s, voz = %self.candidates[chosen].name, "voz atribuída ao falante");
+        }
+        chosen
+    }
+
+    fn pick(&self, speaker: Option<&str>, gender: Option<Gender>, f0: Option<f32>) -> &VoiceCandidate {
+        &self.candidates[self.pick_index(speaker, gender, f0)]
     }
 }
 
@@ -201,7 +224,7 @@ impl Engine for VoiceRouter {
 impl Synthesizer for VoiceRouter {
     fn synthesize(&self, text: &str, lang: &Lang, speaker_ref: Option<&Path>, speed: f32) -> Result<AudioBuffer> {
         let seg = Segment::new(0, 0.0, 0.0, "");
-        self.pick(None, None).synthesize(&seg, text, lang, speaker_ref, speed)
+        self.pick(None, None, None).synthesize(&seg, text, lang, speaker_ref, speed)
     }
 
     fn synthesize_segment(
@@ -212,10 +235,64 @@ impl Synthesizer for VoiceRouter {
         speaker_ref: Option<&Path>,
         speed: f32,
     ) -> Result<AudioBuffer> {
-        self.pick(segment.gender, segment.f0_hz).synthesize(segment, text, lang, speaker_ref, speed)
+        self.pick(segment.speaker.as_ref().map(|s| s.0.as_str()), segment.gender, segment.f0_hz).synthesize(
+            segment,
+            text,
+            lang,
+            speaker_ref,
+            speed,
+        )
     }
 
     fn supports_speed(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dub_core::engines::{Engine, EngineInfo, Synthesizer};
+
+    struct Silent;
+    impl Engine for Silent {
+        fn info(&self) -> EngineInfo {
+            EngineInfo { name: "silent".into(), model: "-".into(), device: "cpu".into() }
+        }
+    }
+    impl Synthesizer for Silent {
+        fn synthesize(&self, _: &str, _: &Lang, _: Option<&Path>, _: f32) -> Result<AudioBuffer> {
+            Ok(AudioBuffer::new(16_000, vec![0.0; 160]))
+        }
+    }
+
+    fn router() -> VoiceRouter {
+        let mk = |name: &str, gender: Gender, f0: f32| VoiceCandidate {
+            name: name.into(),
+            gender,
+            f0,
+            backend: VoiceBackend::Own(Arc::new(Silent)),
+        };
+        VoiceRouter::new(vec![
+            mk("grave", Gender::Male, 110.0),
+            mk("media", Gender::Male, 130.0),
+            mk("ela", Gender::Female, 200.0),
+        ])
+    }
+
+    #[test]
+    fn each_speaker_keeps_one_voice_and_voices_are_not_shared_while_free() {
+        let r = router();
+        // Dois homens de tom parecido: vozes diferentes.
+        let a = r.pick_index(Some("falante-1"), Some(Gender::Male), Some(128.0));
+        let b = r.pick_index(Some("falante-2"), Some(Gender::Male), Some(126.0));
+        assert_ne!(a, b);
+        // O mesmo falante, com outro tom medido depois, mantém a voz.
+        assert_eq!(r.pick_index(Some("falante-1"), Some(Gender::Male), Some(105.0)), a);
+        // Mulher recebe a voz feminina.
+        assert_eq!(r.candidates[r.pick_index(Some("falante-3"), Some(Gender::Female), Some(210.0))].name, "ela");
+        // Terceiro homem: elenco masculino esgotado, reaproveita a mais próxima.
+        let c = r.pick_index(Some("falante-4"), Some(Gender::Male), Some(112.0));
+        assert_eq!(r.candidates[c].name, "grave");
     }
 }

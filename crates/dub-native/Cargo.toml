@@ -8,7 +8,7 @@ description = "Engines nativas (Rust + C++): time-stretch WSOLA, whisper.cpp, Pi
 build = "build.rs"
 
 [features]
-default = ["whisper", "piper", "translate", "separate", "kokoro"]
+default = ["whisper", "piper", "translate", "separate", "kokoro", "diarize"]
 # Transcrição com whisper.cpp (vendorizado pelo whisper-rs; compila com cmake).
 whisper = ["dep:whisper-rs"]
 # Aceleração do whisper.cpp — escolha UMA conforme a máquina de build.
@@ -20,6 +20,8 @@ whisper-metal = ["whisper", "whisper-rs/metal"]
 piper = ["dep:ort", "dep:espeak-rs-sys", "dep:unicode-normalization"]
 # Separação voz/instrumental com MDX-Net (modelos do UVR em ONNX) no mesmo ONNX Runtime.
 separate = ["piper", "dep:realfft", "dep:hound"]
+# Diarização (quem fala em cada trecho) com WeSpeaker em ONNX.
+diarize = ["piper", "dep:realfft"]
 # Síntese Kokoro (82M, vozes femininas e masculinas em pt-BR) no mesmo ONNX Runtime.
 kokoro = ["piper", "dep:zip"]
 # Execution providers do ONNX Runtime (exigem a build correspondente da onnxruntime.dll).

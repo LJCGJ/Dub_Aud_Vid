@@ -127,6 +127,22 @@ fn kokoro() -> ModelEntry {
     }
 }
 
+fn speaker_model() -> ModelEntry {
+    let name = "wespeaker_en_voxceleb_resnet34";
+    ModelEntry {
+        kind: ModelKind::Speaker,
+        name: name.into(),
+        description: "Identifica quem fala em cada trecho, para cada personagem ter a sua voz".into(),
+        files: vec![FileSpec {
+            url: format!("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/{name}.onnx"),
+            name: format!("{name}.onnx"),
+            size_mb: 26,
+            archive: false,
+        }],
+        default: true,
+    }
+}
+
 /// Catálogo embutido. Curto de propósito: só o que faz sentido para dublagem
 /// EN → PT-BR. Modelos fora daqui continuam funcionando por caminho.
 pub fn catalog() -> Vec<ModelEntry> {
@@ -142,8 +158,8 @@ pub fn catalog() -> Vec<ModelEntry> {
         // --- vozes Piper PT-BR ------------------------------------------------
         piper("pt", "pt_BR", "faber", "medium", 61, "Voz masculina, clara, 22 kHz", true),
         piper("pt", "pt_BR", "edresson", "low", 61, "Voz masculina, 16 kHz, mais leve", false),
-        piper("pt", "pt_BR", "cadu", "medium", 61, "Voz masculina alternativa", false),
-        piper("pt", "pt_BR", "jeff", "medium", 61, "Voz masculina alternativa", false),
+        piper("pt", "pt_BR", "cadu", "medium", 61, "Voz masculina alternativa (elenco do modo automático)", true),
+        piper("pt", "pt_BR", "jeff", "medium", 61, "Voz masculina alternativa (elenco do modo automático)", true),
         // --- tradutores CTranslate2 (convertidos pelo workflow models.yml) -----
         translator("opus-mt-tc-big-en-pt-ct2-int8", 240, "Inglês → Português (Marian tc-big), int8", true),
         translator("opus-mt-en-ROMANCE-ct2-int8", 80, "Inglês → línguas românicas (menor, qualidade menor)", false),
@@ -152,6 +168,8 @@ pub fn catalog() -> Vec<ModelEntry> {
         separator("UVR-MDX-NET-Inst_HQ_3", 64, "Alternativa focada no instrumental", false),
         // --- Kokoro: a única opção nativa de voz feminina em pt-BR ------------
         kokoro(),
+        // --- falantes --------------------------------------------------------
+        speaker_model(),
     ]
 }
 

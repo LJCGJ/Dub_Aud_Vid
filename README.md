@@ -88,7 +88,7 @@ fica atrás dos traits `Transcriber`, `Translator`, `Synthesizer`, `Separator` e
 | Tradução | CTranslate2 (Marian int8) | Marian / NLLB (transformers) |
 | Síntese | Piper via ONNX Runtime | Piper / Kokoro / XTTS |
 | Separação voz/fundo | MDX-Net (UVR) via ONNX Runtime | Demucs |
-| Diarização | — (Parte 2b: sherpa-onnx) | pyannote |
+| Diarização | WeSpeaker (ONNX Runtime) + agrupamento | pyannote |
 | Time-stretch | WSOLA em C++ | ffmpeg `atempo` (`--ffmpeg-stretch`) |
 
 `--transcriber`, `--translator` e `--tts-impl` aceitam `native | python | auto` para forçar um lado.
@@ -234,6 +234,15 @@ canta (notas sustentadas) e a música está alta; nesses trechos a voz original
 volta na mix e a tradução vai só para a legenda. Trilha alta sob diálogo (jogo,
 filme) não conta como canto. `--content music` força esse modo. O resumo no
 fim informa quantos trechos foram tratados como canto.
+
+**Uma voz por personagem (identificação de falantes, padrão):** cada trecho
+da voz isolada vira uma "impressão de voz" (modelo WeSpeaker ResNet34 em ONNX,
+26 MB, no mesmo ONNX Runtime) e os trechos são agrupados por semelhança. Cada
+falante recebe uma voz do elenco — as vozes Piper pt_BR instaladas mais as do
+Kokoro — do mesmo gênero e de tom mais próximo, e a mantém até o fim; duas
+pessoas só dividem uma voz quando o elenco acaba. Num teste com narrador →
+personagem de jogo → narrador, os dois foram separados e cada um ficou com a
+sua voz. `--no-diarize` desliga.
 
 **Sem diarização, no máximo duas vozes:** uma masculina e uma feminina, e a
 segunda só aparece se tiver ao menos 3 trechos e 20% do tempo — um único

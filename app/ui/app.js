@@ -28,6 +28,7 @@ const KIND_TITLES = {
   kokoro: "Vozes Kokoro (feminina pf_dora, masculinas pm_alex/pm_santa)",
   translate: "Tradução (CTranslate2)",
   separate: "Separação voz/instrumental (MDX-Net)",
+  speaker: "Identificação de falantes (WeSpeaker)",
 };
 
 let settings = null;
@@ -327,7 +328,7 @@ async function refreshModels() {
   list.innerHTML = "";
   const inst = doctor.models.find((m) => m.installed && m.path);
   $("#models-path").textContent = inst ? inst.path.replace(/[\\/][^\\/]+[\\/][^\\/]+$/, "") : "~/.cache/dub";
-  for (const kind of ["whisper", "translate", "voices", "kokoro", "separate"]) {
+  for (const kind of ["whisper", "translate", "voices", "kokoro", "separate", "speaker"]) {
     const g = document.createElement("div");
     g.className = "model-group";
     g.innerHTML = `<h2>${KIND_TITLES[kind]}</h2>`;

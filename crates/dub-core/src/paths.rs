@@ -21,6 +21,8 @@ pub enum ModelKind {
     Separate,
     /// Modelo + vozes do Kokoro.
     Kokoro,
+    /// Impressão de voz para identificar falantes (WeSpeaker).
+    Speaker,
 }
 
 impl ModelKind {
@@ -31,10 +33,11 @@ impl ModelKind {
             ModelKind::Translate => "translate",
             ModelKind::Separate => "separate",
             ModelKind::Kokoro => "kokoro",
+            ModelKind::Speaker => "speaker",
         }
     }
-    pub fn all() -> [ModelKind; 5] {
-        [ModelKind::Whisper, ModelKind::Voice, ModelKind::Translate, ModelKind::Separate, ModelKind::Kokoro]
+    pub fn all() -> [ModelKind; 6] {
+        [ModelKind::Whisper, ModelKind::Voice, ModelKind::Translate, ModelKind::Separate, ModelKind::Kokoro, ModelKind::Speaker]
     }
 }
 

@@ -43,3 +43,8 @@ pub mod kokoro;
 mod kokoro_vocab;
 #[cfg(feature = "kokoro")]
 pub use kokoro::KokoroSynthesizer;
+
+#[cfg(feature = "diarize")]
+pub mod speaker;
+#[cfg(feature = "diarize")]
+pub use speaker::SpeakerDiarizer;

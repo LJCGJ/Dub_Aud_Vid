@@ -70,7 +70,7 @@ impl Default for EngineChoice {
             voice_female: None,
             separate: true,
             separator_model: None,
-            diarize: false,
+            diarize: true,
             mock: false,
         }
     }
@@ -224,7 +224,19 @@ pub fn build(choice: &EngineChoice, backend: &Backend, work_dir: &Path) -> Resul
         let female_name = choice.voice_female.clone().unwrap_or_else(|| crate::voices::DEFAULT_FEMALE_VOICE.into());
         let mut candidates: Vec<VoiceCandidate> = Vec::new();
         let mut kokoro_wanted: Vec<String> = Vec::new();
-        for name in [male_name.as_str(), female_name.as_str()] {
+        // Elenco: as vozes pedidas e as outras vozes Piper pt_BR já instaladas.
+        let mut wanted: Vec<String> = vec![male_name.clone(), female_name.clone()];
+        for v in crate::voices::list() {
+            if v.engine == "piper"
+                && v.installed
+                && v.name.starts_with("pt_BR")
+                && !v.name.contains("-low")
+                && !wanted.contains(&v.name)
+            {
+                wanted.push(v.name);
+            }
+        }
+        for name in wanted.iter().map(String::as_str) {
             if crate::voices::is_kokoro_voice(name) {
                 kokoro_wanted.push(name.to_string());
             } else {
@@ -269,7 +281,7 @@ pub fn build(choice: &EngineChoice, backend: &Backend, work_dir: &Path) -> Resul
             return Err(anyhow!("nenhuma voz disponível para o modo automático"));
         }
         native_roles.dedup();
-        Arc::new(crate::voices::VoiceRouter { candidates })
+        Arc::new(crate::voices::VoiceRouter::new(candidates))
     } else {
         resolve_voice(&voice_name, &mut py_env, &mut native_roles)?
     };
@@ -302,14 +314,27 @@ pub fn build(choice: &EngineChoice, backend: &Backend, work_dir: &Path) -> Resul
         None
     };
 
-    let diarizer = if choice.diarize {
-        match py(&mut py_env)
-            .and_then(|env| PyDiarizer::spawn(&env, PySpec::new("pyannote").device(separate_dev)).map_err(Into::into))
-        {
-            Ok(d) => Some(Arc::new(d) as Arc<dyn dub_core::Diarizer>),
-            Err(e) => {
-                warn!("diarização desligada: {e}");
-                None
+    let diarizer: Option<Arc<dyn dub_core::Diarizer>> = if choice.diarize {
+        match native_diarizer(separate_dev, cpu_threads) {
+            Ok(Some(d)) => {
+                native_roles.push("diarizer");
+                Some(d)
+            }
+            other => {
+                if let Err(e) = other {
+                    info!("identificação de falantes nativa indisponível ({e}); tentando pyannote em Python");
+                }
+                match py(&mut py_env)
+                    .and_then(|env| PyDiarizer::spawn(&env, PySpec::new("pyannote").device(separate_dev)).map_err(Into::into))
+                {
+                    Ok(d) => Some(Arc::new(d) as Arc<dyn dub_core::Diarizer>),
+                    Err(e) => {
+                        warn!(
+                            "identificação de falantes desligada (rode `dub models download wespeaker_en_voxceleb_resnet34`); no máximo uma voz masculina e uma feminina. Detalhe: {e}"
+                        );
+                        None
+                    }
+                }
             }
         }
     } else {
@@ -429,6 +454,17 @@ fn native_piper(choice: &EngineChoice, gpu: Device, threads: usize) -> Result<Op
 
 #[cfg(not(feature = "native"))]
 fn native_piper(_: &EngineChoice, _: Device, _: usize) -> Result<Option<Arc<dyn Synthesizer>>> {
+    Ok(None)
+}
+
+#[cfg(feature = "native")]
+fn native_diarizer(device: Device, threads: usize) -> Result<Option<Arc<dyn dub_core::Diarizer>>> {
+    let d = dub_native::SpeakerDiarizer::load(dub_native::speaker::DEFAULT_MODEL, device, threads)?;
+    Ok(Some(Arc::new(d)))
+}
+
+#[cfg(not(feature = "native"))]
+fn native_diarizer(_: Device, _: usize) -> Result<Option<Arc<dyn dub_core::Diarizer>>> {
     Ok(None)
 }
 
