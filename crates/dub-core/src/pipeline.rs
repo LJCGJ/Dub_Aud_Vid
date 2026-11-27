@@ -554,7 +554,6 @@ impl Pipeline {
         // Worker de síntese (GPU se houver) --------------------------------
         let cancel_s = self.cancel.clone();
         let cfg_s = self.config.clone();
-        let stretcher_s = self.stretcher.clone();
         let s_handle = thread::Builder::new().name("dub-synth".into()).spawn(move || -> Result<()> {
             let mut done = 0usize;
             let use_ref = synthesizer.supports_voice_cloning();
@@ -591,9 +590,6 @@ impl Pipeline {
                             synthesizer.synthesize_segment(&seg, &text, &cfg_s.target_lang, ref_path.as_deref(), speed_hint)?;
                         // Silêncio no começo do áudio do TTS vira atraso em relação à fala original.
                         audio.trim_silence(0.01, 0.02);
-                        if cfg_s.match_voice {
-                            match_voice(&mut audio, &seg, stretcher_s.as_ref())?;
-                        }
                         let p = synth_dir.join(format!("seg_{:05}.wav", seg.index));
                         audio.write_wav(&p)?;
                         seg.dubbed_wav = Some(p);
@@ -636,6 +632,9 @@ impl Pipeline {
         s_res?;
 
         out.sort_by_key(|s| s.index);
+        if self.config.match_voice {
+            match_voices(&out, self.stretcher.as_ref())?;
+        }
         Ok(out)
     }
 
@@ -1049,19 +1048,95 @@ fn cluster_by_pitch(segments: &mut [Segment], f0s: &[Option<f32>]) {
     }
 }
 
-/// Aproxima a dublagem da voz original do trecho: desloca o tom até o f0
-/// original (±4 semitons) e inclina o espectro na direção do brilho original.
-pub fn match_voice(audio: &mut AudioBuffer, seg: &Segment, stretcher: &dyn Stretcher) -> Result<()> {
-    if let (Some(target), Some(current)) = (seg.f0_hz, audio.median_f0()) {
-        let ratio = (target / current).clamp(0.794, 1.26); // ±4 semitons
-        if (ratio - 1.0).abs() > 0.03 {
-            *audio = audio.pitch_shifted(ratio, stretcher)?;
+/// Ajuste de voz de um personagem: o mesmo para todas as falas dele.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VoiceFit {
+    /// Razão de tom (1.0 = sem mudança), limitada a ±4 semitons.
+    pub pitch: f32,
+    /// Inclinação do espectro (0.0 = sem mudança).
+    pub tilt: f32,
+}
+
+fn median(mut v: Vec<f32>) -> Option<f32> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    Some(v[v.len() / 2])
+}
+
+/// Calcula o ajuste de um personagem a partir das medianas das suas falas:
+/// `targets` são (f0, brilho) da voz original e `dubbed` os da dublagem.
+///
+/// Um ajuste por fala faria cada frase receber um deslocamento diferente — a
+/// entonação natural do TTS varia de frase para frase — e, como o deslocamento
+/// de tom leva junto o timbre, a mesma voz soaria como pessoas diferentes.
+pub fn voice_fit(targets: &[(Option<f32>, Option<f32>)], dubbed: &[(Option<f32>, Option<f32>)]) -> VoiceFit {
+    let f0_t = median(targets.iter().filter_map(|t| t.0).collect());
+    let f0_d = median(dubbed.iter().filter_map(|t| t.0).collect());
+    let br_t = median(targets.iter().filter_map(|t| t.1).collect());
+    let br_d = median(dubbed.iter().filter_map(|t| t.1).collect());
+    let pitch = match (f0_t, f0_d) {
+        (Some(t), Some(d)) if d > 0.0 => {
+            let r = (t / d).clamp(0.794, 1.26); // ±4 semitons
+            if (r - 1.0).abs() > 0.03 {
+                r
+            } else {
+                1.0
+            }
+        }
+        _ => 1.0,
+    };
+    let tilt = match (br_t, br_d) {
+        (Some(t), Some(d)) if d > 1e-4 && t > 0.0 => ((t / d).ln() * 0.5).clamp(-0.5, 0.5),
+        _ => 0.0,
+    };
+    VoiceFit { pitch, tilt }
+}
+
+/// Aproxima a dublagem da voz original: desloca o tom e inclina o espectro na
+/// direção do original, com **um ajuste por personagem** (falante da
+/// diarização; sem ela, por gênero, que é como as vozes são escolhidas).
+pub fn match_voices(segments: &[Segment], stretcher: &dyn Stretcher) -> Result<()> {
+    use std::collections::BTreeMap;
+    let key = |s: &Segment| match (&s.speaker, s.gender) {
+        (Some(spk), _) => format!("s:{}", spk.0),
+        (None, Some(g)) => format!("g:{g:?}"),
+        (None, None) => "?".to_string(),
+    };
+    let mut groups: BTreeMap<String, Vec<(usize, AudioBuffer)>> = BTreeMap::new();
+    for (i, s) in segments.iter().enumerate() {
+        if s.is_singing() {
+            continue;
+        }
+        if let Some(p) = &s.dubbed_wav {
+            groups.entry(key(s)).or_default().push((i, AudioBuffer::read_wav(p)?));
         }
     }
-    if let (Some(target), Some(current)) = (seg.brightness, audio.brightness()) {
-        if current > 1e-4 {
-            let tilt = ((target / current).ln() * 0.5).clamp(-0.5, 0.5);
-            audio.tilt(tilt);
+    for (who, items) in groups {
+        let targets: Vec<_> = items.iter().map(|(i, _)| (segments[*i].f0_hz, segments[*i].brightness)).collect();
+        let dubbed: Vec<_> = items.iter().map(|(_, a)| (a.median_f0(), a.brightness())).collect();
+        let fit = voice_fit(&targets, &dubbed);
+        info!(
+            personagem = %who,
+            falas = items.len(),
+            tom = %format!("{:+.1} st", 12.0 * fit.pitch.log2()),
+            inclinacao = %format!("{:+.2}", fit.tilt),
+            "voz ajustada ao original (igual em todas as falas do personagem)"
+        );
+        if fit.pitch == 1.0 && fit.tilt == 0.0 {
+            continue;
+        }
+        for (i, mut audio) in items {
+            if fit.pitch != 1.0 {
+                audio = audio.pitch_shifted(fit.pitch, stretcher)?;
+            }
+            if fit.tilt != 0.0 {
+                audio.tilt(fit.tilt);
+            }
+            if let Some(p) = &segments[i].dubbed_wav {
+                audio.write_wav(p)?;
+            }
         }
     }
     Ok(())
@@ -1173,6 +1248,23 @@ fn srt_with<'a>(segments: &'a [Segment], text: impl Fn(&'a Segment) -> &'a str) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_fit_is_one_adjustment_for_the_whole_character() {
+        // O TTS varia a entonação frase a frase (126–176 Hz); o personagem
+        // original fica perto de 150 Hz. O ajuste sai das medianas: nenhuma
+        // frase é puxada sozinha para o alvo.
+        let targets = vec![(Some(150.0), Some(0.2)); 5];
+        let dubbed: Vec<_> = [168.0, 142.0, 176.0, 134.0, 150.0].iter().map(|f| (Some(*f), Some(0.2))).collect();
+        let fit = voice_fit(&targets, &dubbed);
+        assert_eq!(fit, VoiceFit { pitch: 1.0, tilt: 0.0 });
+        // Voz bem mais grave que o original: sobe, limitado a 4 semitons.
+        let low: Vec<_> = [100.0, 96.0, 104.0].iter().map(|f| (Some(*f), None)).collect();
+        let fit = voice_fit(&[(Some(150.0), None); 3], &low);
+        assert!((fit.pitch - 1.26).abs() < 1e-6);
+        // Sem medida de tom, nada muda.
+        assert_eq!(voice_fit(&[(None, None)], &[(None, None)]).pitch, 1.0);
+    }
 
     #[test]
     fn snap_moves_segment_to_voice_energy() {
