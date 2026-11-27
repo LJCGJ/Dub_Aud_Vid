@@ -75,6 +75,39 @@ pub trait Synthesizer: Engine {
         self.synthesize(text, lang, speaker_ref, speed)
     }
 
+    /// Voz (id do pacote) que esta engine usa para o trecho, quando escolhe a
+    /// voz por falante. `None`: a engine tem uma voz só.
+    fn voice_for(&self, _segment: &Segment) -> Option<String> {
+        None
+    }
+
+    /// Vozes entre as quais a engine pode escolher (vazio: uma voz só).
+    fn voices(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Fixa a voz de um falante — é assim que o cadastro de personagens de um
+    /// projeto manda na dublagem. Engines de voz única recusam.
+    fn pin_voice(&self, _speaker: &str, voice: &str) -> Result<()> {
+        Err(crate::error::DubError::EngineUnavailable {
+            engine: self.info().name,
+            reason: format!("esta engine tem uma voz só; não dá para fixar '{voice}' por personagem"),
+        })
+    }
+
+    /// Identifica tudo que determina o áudio gerado para o trecho, fora o
+    /// texto: engine, voz, arquivo do modelo e revisão do código de síntese.
+    /// O pipeline junta isso ao texto para reaproveitar áudios já gerados;
+    /// se qualquer parte mudar, o áudio é gerado de novo. `None` desliga o
+    /// reaproveitamento (engines com clonagem dependem do áudio de referência).
+    fn fingerprint(&self, _segment: &Segment) -> Option<String> {
+        if self.supports_voice_cloning() {
+            return None;
+        }
+        let i = self.info();
+        Some(format!("{}|{}", i.name, i.model))
+    }
+
     /// Se `true`, o pipeline passa `speaker_ref`; senão não perde tempo extraindo.
     fn supports_voice_cloning(&self) -> bool {
         false
@@ -140,5 +173,36 @@ impl EngineSet {
             v.push(("diarizer", d.info()));
         }
         v
+    }
+}
+
+/// Ocupa o lugar de uma engine que o trabalho não vai usar (a redublagem de
+/// um projeto não transcreve nem traduz). Se for chamada, falha com clareza.
+pub struct Unused(pub &'static str);
+
+impl Engine for Unused {
+    fn info(&self) -> EngineInfo {
+        EngineInfo { name: "-".into(), model: format!("{} não é usada na redublagem", self.0), device: "-".into() }
+    }
+}
+
+impl Unused {
+    fn err<T>(&self) -> Result<T> {
+        Err(crate::error::DubError::EngineUnavailable {
+            engine: self.0.into(),
+            reason: "não carregada: a redublagem só refaz a voz".into(),
+        })
+    }
+}
+
+impl Transcriber for Unused {
+    fn transcribe(&self, _: &Path, _: Option<&Lang>) -> Result<Vec<Segment>> {
+        self.err()
+    }
+}
+
+impl Translator for Unused {
+    fn translate(&self, _: &[&str], _: &Lang, _: &Lang) -> Result<Vec<String>> {
+        self.err()
     }
 }

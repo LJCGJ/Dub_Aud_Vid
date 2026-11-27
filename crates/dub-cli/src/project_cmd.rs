@@ -1,0 +1,204 @@
+//! `dub project`: revisar os personagens e as falas de um vídeo já dublado e
+//! redublar só o que mudou.
+
+use anyhow::Result;
+use clap::{Args, Subcommand};
+use dub_core::Progress;
+use dub_runtime::{installed_voices, JobEvent, Project, RedubRequest};
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+#[derive(Args)]
+pub struct ProjectArgs {
+    #[command(subcommand)]
+    cmd: ProjectCmd,
+}
+
+#[derive(Subcommand)]
+enum ProjectCmd {
+    /// Mostra personagens, vozes e as falas que esperam revisão
+    Show {
+        /// Pasta do projeto (a pasta de trabalho da dublagem, ex.: dub_work/<título>)
+        dir: PathBuf,
+        /// Lista todas as falas, não só as que esperam revisão
+        #[arg(long)]
+        lines: bool,
+    },
+    /// Lista as vozes instaladas que um personagem pode receber
+    Voices,
+    /// Dá um nome a um personagem (não regenera áudio)
+    Rename {
+        dir: PathBuf,
+        /// Personagem: id (CHAR_001), nome ou número
+        character: String,
+        name: String,
+    },
+    /// Troca a voz de um personagem (a redublagem refaz só as falas dele)
+    Voice { dir: PathBuf, character: String, voice: String },
+    /// Corrige o personagem de uma fala (a redublagem refaz só essa fala)
+    Assign {
+        dir: PathBuf,
+        /// Fala: número (o mesmo da legenda) ou id (SEG_0007)
+        line: String,
+        character: String,
+    },
+    /// Marca como conferida uma fala que a identificação deixou em dúvida
+    Confirm { dir: PathBuf, line: String },
+    /// Troca a tradução de uma fala (a redublagem refaz só essa fala)
+    Text { dir: PathBuf, line: String, text: String },
+    /// Cria um personagem à mão, para separar uma voz juntada a outra
+    Add {
+        dir: PathBuf,
+        name: String,
+        /// Voz do personagem (padrão: a dublagem escolhe)
+        #[arg(long)]
+        voice: Option<String>,
+    },
+    /// Gera o vídeo de novo, sintetizando só as falas que mudaram
+    Redub {
+        dir: PathBuf,
+        /// Arquivo de saída (padrão: o mesmo da última dublagem)
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Força CPU
+        #[arg(long)]
+        cpu: bool,
+    },
+}
+
+fn clock(t: f64) -> String {
+    format!("{}:{:02}", t as u64 / 60, t as u64 % 60)
+}
+
+fn show(p: &Project, all_lines: bool) {
+    println!("Projeto: {}  ({})", p.meta.title, p.dir.display());
+    if let Some(o) = &p.meta.output {
+        println!("Último vídeo: {}", o.display());
+    }
+    println!("\nPersonagens:");
+    for (i, c) in p.summaries().iter().enumerate() {
+        let ch = &c.character;
+        println!(
+            "  {}. {:<10} {:<22} voz: {:<24} {:>3} falas, {:>5.1}s  {}",
+            i + 1,
+            ch.character_id,
+            ch.name,
+            ch.voice_id.as_deref().unwrap_or("(a dublagem escolhe)"),
+            c.lines,
+            c.seconds,
+            if c.needs_review > 0 { format!("⚠ {} para revisar", c.needs_review) } else { "✔".into() }
+        );
+    }
+    let name_of = |id: &Option<String>| {
+        id.as_ref()
+            .and_then(|id| p.characters.iter().find(|c| &c.character_id == id))
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| "♪ canto".into())
+    };
+    let pending: Vec<_> = p.lines.iter().filter(|l| l.needs_review()).collect();
+    if !pending.is_empty() {
+        println!("\nFalas sem certeza do personagem (corrija com `assign` ou aceite com `confirm`):");
+    }
+    for l in p.lines.iter().filter(|l| all_lines || l.needs_review()) {
+        if all_lines && l.segment.index == 0 {
+            println!("\nFalas:");
+        }
+        println!(
+            "  {:>3}  {:>5}  {:<18} {}{}",
+            l.segment.index + 1,
+            clock(l.segment.start),
+            name_of(&l.character_id),
+            l.segment.target_text.as_deref().unwrap_or(&l.segment.source_text),
+            match (l.needs_review(), l.segment.speaker_similarity) {
+                (true, Some(s)) => format!("   ⚠ semelhança {s:.2}"),
+                (true, None) => "   ⚠ curta demais para medir".into(),
+                _ => String::new(),
+            }
+        );
+    }
+    if pending.is_empty() && !all_lines {
+        println!("\nNenhuma fala esperando revisão. (`--lines` lista todas.)");
+    }
+}
+
+pub fn run(args: ProjectArgs) -> Result<()> {
+    let edit = |dir: &PathBuf, f: &mut dyn FnMut(&mut Project) -> Result<String>| -> Result<()> {
+        let mut p = Project::load(dir)?;
+        let msg = f(&mut p)?;
+        p.save()?;
+        println!("✔ {msg}");
+        Ok(())
+    };
+    match args.cmd {
+        ProjectCmd::Show { dir, lines } => {
+            show(&Project::load(&dir)?, lines);
+            Ok(())
+        }
+        ProjectCmd::Voices => {
+            for v in installed_voices() {
+                println!(
+                    "  {:<28} {}",
+                    v,
+                    if dub_runtime::voices::gender_of(&v) == dub_core::Gender::Female { "♀" } else { "♂" }
+                );
+            }
+            Ok(())
+        }
+        ProjectCmd::Rename { dir, character, name } => edit(&dir, &mut |p| {
+            p.rename(&character, &name)?;
+            Ok(format!("personagem renomeado para '{name}' (nenhum áudio precisa ser refeito)"))
+        }),
+        ProjectCmd::Voice { dir, character, voice } => edit(&dir, &mut |p| {
+            p.set_voice(&character, &voice, &installed_voices())?;
+            let i = p.find_character(&character)?;
+            let n = p.summaries()[i].lines;
+            Ok(format!(
+                "{} agora fala com '{voice}'; rode `dub project redub` para refazer as {n} falas dele",
+                p.characters[i].name
+            ))
+        }),
+        ProjectCmd::Assign { dir, line, character } => edit(&dir, &mut |p| {
+            p.assign(&line, &character)?;
+            let (l, c) = (p.find_line(&line)?, p.find_character(&character)?);
+            Ok(format!(
+                "fala {} agora é de {}; rode `dub project redub` para refazê-la",
+                p.lines[l].segment.index + 1,
+                p.characters[c].name
+            ))
+        }),
+        ProjectCmd::Confirm { dir, line } => edit(&dir, &mut |p| {
+            p.confirm(&line)?;
+            Ok("fala conferida".into())
+        }),
+        ProjectCmd::Text { dir, line, text } => edit(&dir, &mut |p| {
+            p.set_text(&line, &text)?;
+            Ok("tradução trocada; rode `dub project redub` para refazer essa fala".into())
+        }),
+        ProjectCmd::Add { dir, name, voice } => edit(&dir, &mut |p| {
+            let id = p.add_character(&name, voice.as_deref(), &installed_voices())?;
+            Ok(format!("personagem {id} ({name}) criado; use `dub project assign` para dar falas a ele"))
+        }),
+        ProjectCmd::Redub { dir, out, cpu } => redub(RedubRequest { project: dir, output: out, force_cpu: cpu }),
+    }
+}
+
+fn redub(req: RedubRequest) -> Result<()> {
+    let (tx, rx) = crossbeam_channel::unbounded::<Progress>();
+    let ui = std::thread::spawn(move || crate::progress_ui(rx));
+    let result = dub_runtime::run_redub(&req, Arc::new(AtomicBool::new(false)), |ev| match ev {
+        JobEvent::Status { message } => eprintln!("▶ {message}…"),
+        JobEvent::Opened { title, .. } => eprintln!("▶ projeto: {title}"),
+        JobEvent::Progress(p) => {
+            let _ = tx.send(p);
+        }
+        _ => {}
+    });
+    drop(tx);
+    let _ = ui.join();
+    let r = result?;
+    eprintln!("\n✔ pronto em {}m{:02}s", r.elapsed_secs / 60, r.elapsed_secs % 60);
+    eprintln!("  vídeo:   {}", r.video.display());
+    eprintln!("  falas:   {} geradas de novo, {} reaproveitadas (nada mudou nelas)", r.synthesized_segments, r.reused_segments);
+    Ok(())
+}

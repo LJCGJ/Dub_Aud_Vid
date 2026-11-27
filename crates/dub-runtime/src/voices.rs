@@ -151,6 +151,13 @@ impl VoiceCandidate {
             VoiceBackend::Kokoro(k) => k.synthesize_with_voice(&self.name, text, lang, speed),
         }
     }
+    fn fingerprint(&self, seg: &Segment) -> Option<String> {
+        match &self.backend {
+            VoiceBackend::Own(s) => s.fingerprint(seg),
+            #[cfg(feature = "native")]
+            VoiceBackend::Kokoro(k) => Some(k.voice_fingerprint(&self.name)),
+        }
+    }
     fn device(&self) -> String {
         match &self.backend {
             VoiceBackend::Own(s) => s.info().device,
@@ -247,6 +254,29 @@ impl Synthesizer for VoiceRouter {
     fn supports_speed(&self) -> bool {
         true
     }
+
+    fn voice_for(&self, segment: &Segment) -> Option<String> {
+        Some(self.pick(segment.speaker.as_ref().map(|s| s.0.as_str()), segment.gender, segment.f0_hz).name.clone())
+    }
+
+    fn voices(&self) -> Vec<String> {
+        self.candidates.iter().map(|c| c.name.clone()).collect()
+    }
+
+    fn pin_voice(&self, speaker: &str, voice: &str) -> Result<()> {
+        let Some(i) = self.candidates.iter().position(|c| c.name == voice) else {
+            return Err(dub_core::DubError::EngineUnavailable {
+                engine: "auto".into(),
+                reason: format!("voz '{voice}' não está instalada (disponíveis: {})", self.voices().join(", ")),
+            });
+        };
+        self.cast.lock().unwrap_or_else(|e| e.into_inner()).insert(speaker.to_string(), i);
+        Ok(())
+    }
+
+    fn fingerprint(&self, segment: &Segment) -> Option<String> {
+        self.pick(segment.speaker.as_ref().map(|s| s.0.as_str()), segment.gender, segment.f0_hz).fingerprint(segment)
+    }
 }
 
 #[cfg(test)]
@@ -291,6 +321,11 @@ mod tests {
         assert_eq!(r.pick_index(Some("falante-1"), Some(Gender::Male), Some(105.0)), a);
         // Mulher recebe a voz feminina.
         assert_eq!(r.candidates[r.pick_index(Some("falante-3"), Some(Gender::Female), Some(210.0))].name, "ela");
+        // O cadastro de personagens manda: voz fixada vale mais que a escolha.
+        r.pin_voice("falante-1", "ela").unwrap();
+        assert_eq!(r.candidates[r.pick_index(Some("falante-1"), Some(Gender::Male), Some(128.0))].name, "ela");
+        assert!(r.pin_voice("falante-1", "inexistente").is_err());
+        r.pin_voice("falante-1", &r.candidates[a].name.clone()).unwrap();
         // Terceiro homem: elenco masculino esgotado, reaproveita a mais próxima.
         let c = r.pick_index(Some("falante-4"), Some(Gender::Male), Some(112.0));
         assert_eq!(r.candidates[c].name, "grave");

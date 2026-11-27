@@ -54,6 +54,10 @@ pub struct EngineChoice {
     pub voice_female: Option<String>,
     pub diarize: bool,
     pub mock: bool,
+    /// Carrega só a síntese: a redublagem de um projeto não separa,
+    /// transcreve, identifica falantes nem traduz.
+    #[serde(default)]
+    pub synth_only: bool,
 }
 
 impl Default for EngineChoice {
@@ -72,6 +76,7 @@ impl Default for EngineChoice {
             separator_model: None,
             diarize: true,
             mock: false,
+            synth_only: false,
         }
     }
 }
@@ -125,23 +130,27 @@ pub fn build(choice: &EngineChoice, backend: &Backend, work_dir: &Path) -> Resul
             .context("engine de transcrição faster-whisper")?,
         ))
     };
-    let transcriber: Arc<dyn Transcriber> = match choice.transcriber_impl {
-        Impl::Python => py_transcriber(&mut py_env)?,
-        Impl::Native => native_transcriber(choice, backend, work_threads)
-            .context("transcrição nativa (whisper.cpp)")?
-            .ok_or_else(|| anyhow!("transcrição nativa indisponível: compile com a feature 'native'"))
-            .inspect(|_| native_roles.push("transcriber"))?,
-        Impl::Auto => match native_transcriber(choice, backend, work_threads) {
-            Ok(Some(t)) => {
-                native_roles.push("transcriber");
-                t
-            }
-            Ok(None) => py_transcriber(&mut py_env)?,
-            Err(e) => {
-                info!("whisper.cpp indisponível ({e}); usando faster-whisper em Python");
-                py_transcriber(&mut py_env)?
-            }
-        },
+    let transcriber: Arc<dyn Transcriber> = if choice.synth_only {
+        Arc::new(dub_core::engines::Unused("transcrição"))
+    } else {
+        match choice.transcriber_impl {
+            Impl::Python => py_transcriber(&mut py_env)?,
+            Impl::Native => native_transcriber(choice, backend, work_threads)
+                .context("transcrição nativa (whisper.cpp)")?
+                .ok_or_else(|| anyhow!("transcrição nativa indisponível: compile com a feature 'native'"))
+                .inspect(|_| native_roles.push("transcriber"))?,
+            Impl::Auto => match native_transcriber(choice, backend, work_threads) {
+                Ok(Some(t)) => {
+                    native_roles.push("transcriber");
+                    t
+                }
+                Ok(None) => py_transcriber(&mut py_env)?,
+                Err(e) => {
+                    info!("whisper.cpp indisponível ({e}); usando faster-whisper em Python");
+                    py_transcriber(&mut py_env)?
+                }
+            },
+        }
     };
 
     // --- Tradução ----------------------------------------------------------
@@ -160,23 +169,27 @@ pub fn build(choice: &EngineChoice, backend: &Backend, work_dir: &Path) -> Resul
         }
         Ok(Arc::new(PyTranslator::spawn(&env, spec).with_context(|| format!("engine de tradução '{engine}'"))?))
     };
-    let translator: Arc<dyn Translator> = match choice.translator_impl {
-        Impl::Python => py_translator(&mut py_env)?,
-        Impl::Native => native_translator(choice, cpu_threads)
-            .context("tradução nativa (CTranslate2)")?
-            .ok_or_else(|| anyhow!("tradução nativa indisponível: compile com a feature 'native'"))
-            .inspect(|_| native_roles.push("translator"))?,
-        Impl::Auto => match native_translator(choice, cpu_threads) {
-            Ok(Some(t)) => {
-                native_roles.push("translator");
-                t
-            }
-            Ok(None) => py_translator(&mut py_env)?,
-            Err(e) => {
-                info!("CTranslate2 indisponível ({e}); usando transformers em Python");
-                py_translator(&mut py_env)?
-            }
-        },
+    let translator: Arc<dyn Translator> = if choice.synth_only {
+        Arc::new(dub_core::engines::Unused("tradução"))
+    } else {
+        match choice.translator_impl {
+            Impl::Python => py_translator(&mut py_env)?,
+            Impl::Native => native_translator(choice, cpu_threads)
+                .context("tradução nativa (CTranslate2)")?
+                .ok_or_else(|| anyhow!("tradução nativa indisponível: compile com a feature 'native'"))
+                .inspect(|_| native_roles.push("translator"))?,
+            Impl::Auto => match native_translator(choice, cpu_threads) {
+                Ok(Some(t)) => {
+                    native_roles.push("translator");
+                    t
+                }
+                Ok(None) => py_translator(&mut py_env)?,
+                Err(e) => {
+                    info!("CTranslate2 indisponível ({e}); usando transformers em Python");
+                    py_translator(&mut py_env)?
+                }
+            },
+        }
     };
 
     // --- Síntese -----------------------------------------------------------
@@ -287,7 +300,7 @@ pub fn build(choice: &EngineChoice, backend: &Backend, work_dir: &Path) -> Resul
     };
 
     // --- Opcionais: falha neles não derruba o trabalho, só avisa -----------
-    let separator: Option<Arc<dyn dub_core::Separator>> = if choice.separate {
+    let separator: Option<Arc<dyn dub_core::Separator>> = if choice.separate && !choice.synth_only {
         match native_separator(choice, separate_dev, cpu_threads) {
             Ok(Some(s)) => {
                 native_roles.push("separator");
@@ -314,7 +327,7 @@ pub fn build(choice: &EngineChoice, backend: &Backend, work_dir: &Path) -> Resul
         None
     };
 
-    let diarizer: Option<Arc<dyn dub_core::Diarizer>> = if choice.diarize {
+    let diarizer: Option<Arc<dyn dub_core::Diarizer>> = if choice.diarize && !choice.synth_only {
         match native_diarizer(separate_dev, cpu_threads) {
             Ok(Some(d)) => {
                 native_roles.push("diarizer");

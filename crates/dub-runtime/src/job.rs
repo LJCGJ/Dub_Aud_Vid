@@ -1,9 +1,10 @@
 //! Execução de uma dublagem de vídeo ponta a ponta, com eventos para a UI.
 
 use crate::engines::{self, EngineChoice};
+use crate::project::{self, Project, ProjectMeta};
 use anyhow::{Context, Result};
 use dub_core::engines::EngineInfo;
-use dub_core::{Backend, Lang, Pipeline, PipelineConfig, Progress, Segment};
+use dub_core::{Backend, DubJob, Lang, Pipeline, PipelineConfig, Progress, Segment};
 use dub_input_video::{VideoInput, VideoOptions};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -106,6 +107,12 @@ pub struct JobResult {
     /// De onde veio o texto original: "legenda" (arquivo/YouTube) ou "áudio" (whisper).
     #[serde(default)]
     pub transcript_source: String,
+    /// Falas cujo áudio foi gerado nesta execução e falas reaproveitadas do
+    /// cache do projeto (nada mudou nelas).
+    #[serde(default)]
+    pub synthesized_segments: usize,
+    #[serde(default)]
+    pub reused_segments: usize,
 }
 
 /// Eventos emitidos durante o job, na ordem em que acontecem.
@@ -212,58 +219,13 @@ pub fn run_video_job(req: &JobRequest, cancel: Arc<AtomicBool>, mut on_event: im
     check_cancel(&cancel)?;
 
     // 3. Pipeline ---------------------------------------------------------
-    let cfg = PipelineConfig {
-        source_lang: req.source_lang.as_deref().filter(|s| !s.is_empty()).map(Lang::from),
-        target_lang: Lang::from(req.target_lang.as_str()),
-        background_gain: req.background_gain,
-        content: req.content,
-        timing: dub_core::timing::TimingConfig { max_speed: req.max_speed, ..Default::default() },
-        ..Default::default()
-    };
+    let cfg = pipeline_config(req);
     let stretcher = engines::default_stretcher(req.ffmpeg_stretch)?;
+    let built_synth = built.engines.synthesizer.clone();
     let pipeline = Pipeline::new(built.engines, cfg).with_stretcher(stretcher);
 
-    // Propaga o cancelamento externo para o pipeline.
-    let pipe_cancel = pipeline.cancel_handle();
-    let ext_cancel = cancel.clone();
-    let watcher_stop = Arc::new(AtomicBool::new(false));
-    let watcher_stop2 = watcher_stop.clone();
-    let watcher = std::thread::spawn(move || {
-        while !watcher_stop2.load(Ordering::Relaxed) {
-            if ext_cancel.load(Ordering::Relaxed) {
-                pipe_cancel.store(true, Ordering::Relaxed);
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-    });
-
-    let (tx, rx) = crossbeam_channel::unbounded::<Progress>();
-    let run = std::thread::scope(|s| {
-        let h = s.spawn(|| pipeline.run(&job, Some(tx)));
-        // Não espera o canal fechar: uma engine pode guardar um clone do sender
-        // para sempre (o whisper-rs nunca libera o callback de progresso), e aí
-        // `rx.iter()` nunca terminaria. Termina quando a thread do pipeline
-        // terminar, drenando o que sobrou.
-        loop {
-            match rx.recv_timeout(std::time::Duration::from_millis(200)) {
-                Ok(p) => on_event(JobEvent::Progress(p)),
-                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
-                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                    if h.is_finished() {
-                        while let Ok(p) = rx.try_recv() {
-                            on_event(JobEvent::Progress(p));
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-        h.join().expect("pipeline thread")
-    });
-    watcher_stop.store(true, Ordering::Relaxed);
-    let _ = watcher.join();
-    let output = run.context("pipeline de dublagem")?;
+    let voice_of = built_synth.clone();
+    let output = pump(&pipeline, &cancel, &mut on_event, |tx| pipeline.run(&job, tx)).context("pipeline de dublagem")?;
 
     // 4. Saída ------------------------------------------------------------
     on_event(JobEvent::Status { message: "gerando vídeo final".into() });
@@ -287,6 +249,31 @@ pub fn run_video_job(req: &JobRequest, cancel: Arc<AtomicBool>, mut on_event: im
         VideoOptions { keep_original_audio: req.keep_original_audio, embed_subtitles: req.embed_subtitles, ..Default::default() };
     let final_path = input.finish(&output, &out_path, &opts).context("remux")?;
 
+    // 5. Projeto ----------------------------------------------------------
+    // Guarda personagens, falas e trilhas para revisar e redublar depois sem
+    // refazer a separação, a transcrição e a identificação de falantes.
+    let transcript_source: String = if input.subtitles.is_some() { "legenda".into() } else { "áudio".into() };
+    let meta = ProjectMeta {
+        format: project::FORMAT_VERSION,
+        dub_version: env!("CARGO_PKG_VERSION").into(),
+        title: input.title.clone(),
+        request: req.clone(),
+        video: project::portable(&work_dir, &input.video),
+        audio: project::portable(&work_dir, &job.audio),
+        audio_hq: job.audio_hq.as_deref().map(|p| project::portable(&work_dir, p)),
+        voice_path: PathBuf::new(),
+        background_path: None,
+        separated: false,
+        ducked: true,
+        output: Some(final_path.clone()),
+        transcript_source: transcript_source.clone(),
+    };
+    match save_project(&work_dir, meta, &output, built_synth_info(&voice_of), |s| voice_of.voice_for(s)) {
+        Ok(()) => on_event(JobEvent::Status { message: format!("projeto salvo em {}", work_dir.display()) }),
+        // O vídeo já está pronto: falhar em guardar o projeto não o invalida.
+        Err(e) => on_event(JobEvent::Status { message: format!("aviso: projeto não foi salvo ({e:#})") }),
+    }
+
     let result = JobResult {
         video: final_path,
         srt: output.srt.clone(),
@@ -295,7 +282,220 @@ pub fn run_video_job(req: &JobRequest, cancel: Arc<AtomicBool>, mut on_event: im
         title: input.title.clone(),
         rushed_segments: output.segments.iter().filter(|s| s.speed_factor > 1.25).count(),
         sung_segments: output.segments.iter().filter(|s| s.is_singing()).count(),
-        transcript_source: if input.subtitles.is_some() { "legenda".into() } else { "áudio".into() },
+        transcript_source,
+        synthesized_segments: output.synthesized,
+        reused_segments: output.reused,
+        segments: output.segments,
+        elapsed_secs: started.elapsed().as_secs(),
+    };
+    on_event(JobEvent::Done(result.clone()));
+    Ok(result)
+}
+
+fn pipeline_config(req: &JobRequest) -> PipelineConfig {
+    PipelineConfig {
+        source_lang: req.source_lang.as_deref().filter(|s| !s.is_empty()).map(Lang::from),
+        target_lang: Lang::from(req.target_lang.as_str()),
+        background_gain: req.background_gain,
+        content: req.content,
+        timing: dub_core::timing::TimingConfig { max_speed: req.max_speed, ..Default::default() },
+        ..Default::default()
+    }
+}
+
+/// Roda o pipeline numa thread, repassando o progresso como eventos e o
+/// cancelamento externo para o pipeline.
+fn pump<F>(
+    pipeline: &Pipeline,
+    cancel: &Arc<AtomicBool>,
+    on_event: &mut impl FnMut(JobEvent),
+    work: F,
+) -> dub_core::Result<dub_core::pipeline::DubOutput>
+where
+    F: FnOnce(Option<crossbeam_channel::Sender<Progress>>) -> dub_core::Result<dub_core::pipeline::DubOutput> + Send,
+{
+    let pipe_cancel = pipeline.cancel_handle();
+    let ext_cancel = cancel.clone();
+    let watcher_stop = Arc::new(AtomicBool::new(false));
+    let watcher_stop2 = watcher_stop.clone();
+    let watcher = std::thread::spawn(move || {
+        while !watcher_stop2.load(Ordering::Relaxed) {
+            if ext_cancel.load(Ordering::Relaxed) {
+                pipe_cancel.store(true, Ordering::Relaxed);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    });
+
+    let (tx, rx) = crossbeam_channel::unbounded::<Progress>();
+    let run = std::thread::scope(|s| {
+        let h = s.spawn(move || work(Some(tx)));
+        // Não espera o canal fechar: uma engine pode guardar um clone do sender
+        // para sempre (o whisper-rs nunca libera o callback de progresso), e aí
+        // `rx.iter()` nunca terminaria. Termina quando a thread do pipeline
+        // terminar, drenando o que sobrou.
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_millis(200)) {
+                Ok(p) => on_event(JobEvent::Progress(p)),
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                    if h.is_finished() {
+                        while let Ok(p) = rx.try_recv() {
+                            on_event(JobEvent::Progress(p));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        h.join().expect("pipeline thread")
+    });
+    watcher_stop.store(true, Ordering::Relaxed);
+    let _ = watcher.join();
+    run
+}
+
+/// Voz de uma engine que não escolhe por falante: o modelo carregado.
+fn built_synth_info(synth: &Arc<dyn dub_core::Synthesizer>) -> String {
+    synth.info().model
+}
+
+fn save_project(
+    work_dir: &std::path::Path,
+    mut meta: ProjectMeta,
+    output: &dub_core::pipeline::DubOutput,
+    single_voice: String,
+    voice_of: impl Fn(&Segment) -> Option<String>,
+) -> Result<()> {
+    meta.separated = output.separated;
+    meta.ducked = output.ducked;
+    meta.voice_path = project::portable(work_dir, &output.voice_path);
+    meta.background_path = output.background_wav.as_deref().map(|p| project::portable(work_dir, p));
+    let previous = Project::load(work_dir).ok();
+    let mut p =
+        Project::from_run(work_dir, meta, &output.project_segments, |s| voice_of(s).or_else(|| Some(single_voice.clone())));
+    // Dublar de novo o mesmo vídeo refaz a identificação; os nomes dados aos
+    // personagens seguem para quem veio do mesmo grupo acústico.
+    if let Some(old) = previous {
+        for c in &mut p.characters {
+            if let Some(o) = old.characters.iter().find(|o| o.speaker_id.is_some() && o.speaker_id == c.speaker_id) {
+                c.name = o.name.clone();
+            }
+        }
+    }
+    p.save()
+}
+
+/// Opções de uma redublagem.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RedubRequest {
+    /// Pasta do projeto.
+    pub project: PathBuf,
+    /// Arquivo de saída; `None` = o mesmo da última dublagem.
+    pub output: Option<PathBuf>,
+    pub force_cpu: bool,
+}
+
+/// Vozes instaladas que um personagem pode receber.
+pub fn installed_voices() -> Vec<String> {
+    let mut v: Vec<String> = crate::voices::list()
+        .into_iter()
+        .filter(|v| v.installed && v.name != crate::voices::AUTO_VOICE)
+        .map(|v| v.name)
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Redubla um projeto: aplica o cadastro de personagens e gera de novo só o
+/// áudio das falas cuja assinatura mudou (texto, personagem, voz ou modelo).
+/// Não separa, não transcreve, não identifica falantes e não traduz.
+pub fn run_redub(req: &RedubRequest, cancel: Arc<AtomicBool>, mut on_event: impl FnMut(JobEvent)) -> Result<JobResult> {
+    let started = Instant::now();
+    let mut project = Project::load(&req.project)?;
+    let orig = project.meta.request.clone();
+    let mode = if req.force_cpu || orig.force_cpu { dub_core::DeviceMode::Cpu } else { orig.device_mode };
+    let backend = Backend::detect()
+        .with_performance(orig.performance)
+        .with_mode(mode)
+        .with_compiled_gpu(crate::doctor::whisper_gpu_compiled(), crate::doctor::tts_gpu_compiled());
+    lower_process_priority();
+    on_event(JobEvent::Opened { title: project.meta.title.clone(), work_dir: project.dir.clone() });
+    for f in [project.audio(), project.video()] {
+        if !f.is_file() {
+            anyhow::bail!("arquivo do projeto não encontrado: {} (o vídeo original foi movido ou apagado?)", f.display());
+        }
+    }
+
+    // Só a síntese, com todas as vozes instaladas como elenco: é o cadastro
+    // de personagens que diz quem fala com qual.
+    on_event(JobEvent::Status { message: "carregando vozes".into() });
+    let choice = EngineChoice { synth_only: true, voice: Some(crate::voices::AUTO_VOICE.into()), ..orig.engines.clone() };
+    let built = engines::build(&choice, &backend, &project.dir)?;
+    let synth = built.engines.synthesizer.clone();
+    for (character, voice) in project.pins() {
+        synth.pin_voice(&character, &voice).with_context(|| format!("voz do personagem {character}"))?;
+    }
+    check_cancel(&cancel)?;
+
+    let job = DubJob {
+        audio: project.audio(),
+        audio_hq: project.audio_hq(),
+        work_dir: project.dir.clone(),
+        audio_cache: Some(project.audio_cache()),
+    };
+    let stretcher = engines::default_stretcher(orig.ffmpeg_stretch)?;
+    let pipeline = Pipeline::new(built.engines, pipeline_config(&orig)).with_stretcher(stretcher);
+    let prepared = project.prepared();
+    let output = pump(&pipeline, &cancel, &mut on_event, |tx| pipeline.finish(&job, prepared, tx)).context("redublagem")?;
+
+    on_event(JobEvent::Status { message: "gerando vídeo final".into() });
+    let video = project.video();
+    let input = VideoInput::open(&video.to_string_lossy(), &project.dir).context("abrir vídeo do projeto")?;
+    let mut out_path =
+        req.output.clone().or_else(|| project.meta.output.clone()).unwrap_or_else(|| input.default_output(&orig.target_lang));
+    if out_path.extension().is_none() {
+        out_path.set_extension("mp4");
+    }
+    if out_path.is_relative() {
+        if let Ok(cwd) = std::env::current_dir() {
+            out_path = cwd.join(out_path);
+        }
+    }
+    let opts = VideoOptions {
+        keep_original_audio: orig.keep_original_audio,
+        embed_subtitles: orig.embed_subtitles,
+        ..Default::default()
+    };
+    let final_path = input.finish(&output, &out_path, &opts).context("remux")?;
+
+    // Personagens que a dublagem escolheu a voz passam a tê-la registrada.
+    for c in &mut project.characters {
+        if c.voice_id.is_none() {
+            let mut probe = Segment::new(0, 0.0, 0.0, "");
+            probe.speaker = Some(dub_core::Speaker(c.character_id.clone()));
+            probe.gender = c.gender;
+            probe.f0_hz = c.f0_hz;
+            c.voice_id = synth.voice_for(&probe);
+        }
+    }
+    project.record_audio(&output.project_segments);
+    project.meta.output = Some(final_path.clone());
+    project.save()?;
+
+    let result = JobResult {
+        video: final_path,
+        srt: output.srt.clone(),
+        srt_source: output.srt_source.clone(),
+        work_dir: project.dir.clone(),
+        title: project.meta.title.clone(),
+        rushed_segments: output.segments.iter().filter(|s| s.speed_factor > 1.25).count(),
+        sung_segments: output.segments.iter().filter(|s| s.is_singing()).count(),
+        transcript_source: project.meta.transcript_source.clone(),
+        synthesized_segments: output.synthesized,
+        reused_segments: output.reused,
         segments: output.segments,
         elapsed_secs: started.elapsed().as_secs(),
     };

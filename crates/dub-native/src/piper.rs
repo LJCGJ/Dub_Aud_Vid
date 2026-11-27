@@ -344,7 +344,20 @@ impl Engine for PiperSynthesizer {
     }
 }
 
+/// Sobe quando uma mudança no código altera o áudio gerado pelo Piper: os
+/// áudios em cache de antes deixam de valer.
+const PIPER_SYNTH_REVISION: u32 = 1;
+
 impl Synthesizer for PiperSynthesizer {
+    fn fingerprint(&self, _: &dub_core::Segment) -> Option<String> {
+        Some(format!(
+            "piper|{}|{}|spk{:?}|rev{PIPER_SYNTH_REVISION}",
+            self.pack.name,
+            dub_core::paths::file_fingerprint(&self.pack.onnx),
+            self.speaker_id
+        ))
+    }
+
     fn synthesize(&self, text: &str, lang: &Lang, _speaker_ref: Option<&Path>, speed: f32) -> Result<AudioBuffer> {
         let sr = self.pack.config.audio.sample_rate;
         if text.trim().is_empty() {

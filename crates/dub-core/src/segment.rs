@@ -134,6 +134,10 @@ pub struct Segment {
     pub dubbed_wav: Option<std::path::PathBuf>,
     /// Fator de velocidade aplicado para caber na janela (1.0 = sem ajuste).
     pub speed_factor: f32,
+    /// Assinatura do áudio sintetizado (texto + voz + modelo + parâmetros).
+    /// Mesma assinatura, mesmo áudio: é o que permite redublar só o que mudou.
+    #[serde(default)]
+    pub audio_hash: Option<String>,
 }
 
 impl Segment {
@@ -154,6 +158,7 @@ impl Segment {
             target_text: None,
             dubbed_wav: None,
             speed_factor: 1.0,
+            audio_hash: None,
         }
     }
 

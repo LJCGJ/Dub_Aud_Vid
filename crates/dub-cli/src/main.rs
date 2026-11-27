@@ -1,4 +1,5 @@
 mod models_cmd;
+mod project_cmd;
 mod wizard;
 
 use dub_runtime::{engines, JobEvent, JobRequest};
@@ -32,6 +33,8 @@ enum Cmd {
     Doctor,
     /// Lista e baixa modelos (whisper, vozes, tradutores)
     Models(models_cmd::ModelsArgs),
+    /// Revisa personagens, vozes e falas de um vídeo já dublado e redubla só o que mudou
+    Project(project_cmd::ProjectArgs),
 }
 
 #[derive(Args)]
@@ -162,6 +165,7 @@ fn main() -> Result<()> {
         }
         Some(Cmd::Doctor) => doctor(),
         Some(Cmd::Models(args)) => models_cmd::run(args),
+        Some(Cmd::Project(args)) => project_cmd::run(args),
         Some(Cmd::Video(args)) => {
             let mut a = *args;
             if a.source.is_none() || a.interactive {
@@ -269,6 +273,7 @@ fn video(a: VideoArgs) -> Result<()> {
             separator_model: a.separator_model,
             diarize: !a.no_diarize,
             mock: a.mock,
+            synth_only: false,
         },
         keep_original_audio: !a.no_original_track,
         embed_subtitles: !a.no_subtitles,
@@ -339,6 +344,10 @@ fn video(a: VideoArgs) -> Result<()> {
             doubtful.join(", ")
         );
     }
+    if r.reused_segments > 0 {
+        eprintln!("  falas: {} geradas, {} reaproveitadas do projeto", r.synthesized_segments, r.reused_segments);
+    }
+    eprintln!("  projeto: {} (revise com `dub project show \"{}\"`)", r.work_dir.display(), r.work_dir.display());
     if r.rushed_segments > 0 {
         eprintln!("  ⚠ {} segmentos acelerados acima de 1.25x (tradução longa)", r.rushed_segments);
     }
@@ -346,7 +355,7 @@ fn video(a: VideoArgs) -> Result<()> {
 }
 
 /// Barras de progresso por etapa, alimentadas pelo canal do pipeline.
-fn progress_ui(rx: crossbeam_channel::Receiver<Progress>) {
+pub(crate) fn progress_ui(rx: crossbeam_channel::Receiver<Progress>) {
     let mp = MultiProgress::new();
     let style = ProgressStyle::with_template("{prefix:<12} [{bar:30}] {pos}/{len} {msg}").unwrap().progress_chars("=> ");
     let mut bars: HashMap<Stage, ProgressBar> = HashMap::new();

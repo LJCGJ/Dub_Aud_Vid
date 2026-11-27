@@ -32,6 +32,8 @@ pub struct KokoroSynthesizer {
     styles: HashMap<String, Vec<f32>>,
     /// Voz padrão (usada por `synthesize`).
     voice: String,
+    /// Impressão digital do modelo e do arquivo de vozes (ver `fingerprint`).
+    files: String,
     vocab: HashMap<char, i64>,
     pub sentence_silence: f32,
 }
@@ -71,7 +73,12 @@ impl KokoroSynthesizer {
             styles.insert((*v).to_string(), load_voice(&dir.join(VOICES_FILE), v)?);
         }
         let vocab = KOKORO_VOCAB.iter().copied().collect();
-        Ok(Self { engine, styles, voice: voices[0].to_string(), vocab, sentence_silence: 0.2 })
+        let files = format!(
+            "{}+{}",
+            dub_core::paths::file_fingerprint(&dir.join(MODEL_FILE)),
+            dub_core::paths::file_fingerprint(&dir.join(VOICES_FILE))
+        );
+        Ok(Self { engine, styles, voice: voices[0].to_string(), files, vocab, sentence_silence: 0.2 })
     }
 
     pub fn voices(&self) -> Vec<String> {
@@ -194,7 +201,17 @@ impl Engine for KokoroSynthesizer {
     }
 }
 
+/// Sobe quando uma mudança no código altera o áudio gerado (fonemas,
+/// escolha de estilo, emendas): os áudios em cache de antes deixam de valer.
+const SYNTH_REVISION: u32 = 1;
+
 impl KokoroSynthesizer {
+    /// O que determina o áudio de uma voz: arquivos do modelo e das vozes,
+    /// a voz e a revisão do código de síntese.
+    pub fn voice_fingerprint(&self, voice: &str) -> String {
+        format!("kokoro|{voice}|{}|rev{SYNTH_REVISION}", self.files)
+    }
+
     fn synthesize_style(&self, style: &[f32], text: &str, lang: &Lang, speed: f32) -> Result<AudioBuffer> {
         if text.trim().is_empty() {
             return Ok(AudioBuffer::new(SAMPLE_RATE, vec![]));
@@ -225,6 +242,10 @@ impl KokoroSynthesizer {
 impl Synthesizer for KokoroSynthesizer {
     fn synthesize(&self, text: &str, lang: &Lang, _speaker_ref: Option<&Path>, speed: f32) -> Result<AudioBuffer> {
         self.synthesize_with_voice(&self.voice.clone(), text, lang, speed)
+    }
+
+    fn fingerprint(&self, _: &dub_core::Segment) -> Option<String> {
+        Some(self.voice_fingerprint(&self.voice))
     }
 
     fn supports_speed(&self) -> bool {

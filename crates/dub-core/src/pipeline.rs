@@ -242,6 +242,26 @@ pub struct DubJob {
     pub audio_hq: Option<PathBuf>,
     /// Diretório de trabalho (arquivos intermediários).
     pub work_dir: PathBuf,
+    /// Pasta de áudios sintetizados, indexados pela assinatura de cada fala.
+    /// Com ela, uma fala cujo texto, voz e modelo não mudaram não é gerada de
+    /// novo. `None` desliga o reaproveitamento.
+    pub audio_cache: Option<PathBuf>,
+}
+
+/// Tudo que a dublagem precisa depois de ouvir o vídeo: as falas (com tempo,
+/// falante e medidas da voz original) e as trilhas separadas. É o ponto de
+/// retomada da redublagem — refazer a voz não exige separar, transcrever nem
+/// identificar falantes outra vez.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Prepared {
+    pub segments: Vec<Segment>,
+    /// Voz isolada (ou o áudio original, sem separação).
+    pub voice_path: PathBuf,
+    pub background_path: Option<PathBuf>,
+    /// Houve separação voz/fundo de verdade.
+    pub separated: bool,
+    /// O fundo é o original inteiro, abaixado sob a fala.
+    pub ducked: bool,
 }
 
 /// Saída do pipeline.
@@ -258,6 +278,23 @@ pub struct DubOutput {
     pub srt: PathBuf,
     /// Legenda com o texto reconhecido no idioma original.
     pub srt_source: PathBuf,
+    /// As falas como entraram na síntese (tempos originais, tradução e
+    /// assinatura do áudio): é o que um projeto guarda para redublar depois.
+    #[serde(default)]
+    pub project_segments: Vec<Segment>,
+    /// Trilhas de onde a dublagem partiu (ver [`Prepared`]).
+    #[serde(default)]
+    pub voice_path: PathBuf,
+    #[serde(default)]
+    pub separated: bool,
+    #[serde(default)]
+    pub ducked: bool,
+    /// Falas cujo áudio foi gerado nesta execução.
+    #[serde(default)]
+    pub synthesized: usize,
+    /// Falas cujo áudio veio do cache (nada mudou nelas).
+    #[serde(default)]
+    pub reused: usize,
 }
 
 pub struct Pipeline {
@@ -293,6 +330,13 @@ impl Pipeline {
     /// Executa o pipeline completo. `progress` recebe eventos; pode ser um canal
     /// com buffer grande ou `None`.
     pub fn run(&self, job: &DubJob, progress: Option<Sender<Progress>>) -> Result<DubOutput> {
+        let prepared = self.prepare(job, progress.clone())?;
+        self.finish(job, prepared, progress)
+    }
+
+    /// Etapas 1 a 3: separa, transcreve, identifica falantes e mede a voz
+    /// original. Não traduz nem sintetiza.
+    pub fn prepare(&self, job: &DubJob, progress: Option<Sender<Progress>>) -> Result<Prepared> {
         std::fs::create_dir_all(&job.work_dir)?;
         let report = |stage: Stage, done: usize, total: usize, msg: &str| {
             if let Some(p) = &progress {
@@ -459,6 +503,20 @@ impl Pipeline {
             }
         }
         self.check_cancel()?;
+        Ok(Prepared { segments, voice_path, background_path, separated, ducked })
+    }
+
+    /// Etapas 4 a 6: traduz o que ainda não tem tradução, sintetiza (ou
+    /// reaproveita) a voz de cada fala, ajusta o tempo e mixa. Chamado direto
+    /// com um [`Prepared`] guardado, é a redublagem de um projeto.
+    pub fn finish(&self, job: &DubJob, prepared: Prepared, progress: Option<Sender<Progress>>) -> Result<DubOutput> {
+        std::fs::create_dir_all(&job.work_dir)?;
+        let report = |stage: Stage, done: usize, total: usize, msg: &str| {
+            if let Some(p) = &progress {
+                let _ = p.send(Progress { stage, done, total, message: msg.to_string() });
+            }
+        };
+        let Prepared { segments, voice_path, background_path, separated, ducked } = prepared;
 
         // 4. Tradução ║ Síntese (paralelo) -------------------------------------
         let total = segments.len();
@@ -471,22 +529,64 @@ impl Pipeline {
             None
         };
 
-        let segments = self.translate_and_synthesize(segments, &synth_dir, voice_audio, &progress)?;
+        if let Some(c) = &job.audio_cache {
+            std::fs::create_dir_all(c)?;
+        }
+        let counts = Arc::new(SynthCounts::default());
+        let segments = self.translate_and_synthesize(
+            segments,
+            &synth_dir,
+            job.audio_cache.as_deref(),
+            counts.clone(),
+            voice_audio,
+            &progress,
+        )?;
         self.check_cancel()?;
-        report(Stage::Synthesize, total, total, "síntese concluída");
+        let (synthesized, reused) = (counts.synthesized.load(Ordering::Relaxed), counts.reused.load(Ordering::Relaxed));
+        info!(geradas = synthesized, reaproveitadas = reused, "síntese concluída");
+        report(
+            Stage::Synthesize,
+            total,
+            total,
+            &if reused > 0 {
+                format!("{synthesized} geradas, {reused} reaproveitadas")
+            } else {
+                "síntese concluída".to_string()
+            },
+        );
+        let project_segments: Vec<Segment> = segments
+            .iter()
+            .cloned()
+            .map(|mut s| {
+                s.dubbed_wav = None;
+                s
+            })
+            .collect();
+        if self.config.match_voice {
+            match_voices(&segments, self.stretcher.as_ref())?;
+        }
 
         // 5. Time-fit + 6. Mixagem ---------------------------------------------
         let original_voice = if separated && segments.iter().any(Segment::is_singing) { Some(voice_path.clone()) } else { None };
         let reference = job.audio_hq.clone().unwrap_or_else(|| job.audio.clone());
-        let output = self.fit_and_mix(segments, background_path, original_voice, &reference, ducked, &job.work_dir, &report)?;
+        let mut output =
+            self.fit_and_mix(segments, background_path, original_voice, &reference, ducked, &job.work_dir, &report)?;
+        output.project_segments = project_segments;
+        output.voice_path = voice_path;
+        output.separated = separated;
+        output.synthesized = synthesized;
+        output.reused = reused;
         report(Stage::Done, 1, 1, "concluído");
         Ok(output)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn translate_and_synthesize(
         &self,
         segments: Vec<Segment>,
         synth_dir: &Path,
+        audio_cache: Option<&Path>,
+        counts: Arc<SynthCounts>,
         voice_audio: Option<Arc<AudioBuffer>>,
         progress: &Option<Sender<Progress>>,
     ) -> Result<Vec<Segment>> {
@@ -503,6 +603,7 @@ impl Pipeline {
         let progress_t = progress.clone();
         let progress_s = progress.clone();
         let synth_dir = synth_dir.to_path_buf();
+        let audio_cache = audio_cache.map(Path::to_path_buf);
 
         // Worker de tradução (CPU) ------------------------------------------
         let t_handle = thread::Builder::new().name("dub-translate".into()).spawn(move || -> Result<()> {
@@ -511,27 +612,31 @@ impl Pipeline {
                 if cancel.load(Ordering::Relaxed) {
                     return Err(DubError::Cancelled);
                 }
-                let texts: Vec<&str> = chunk.iter().map(|s| s.source_text.as_str()).collect();
+                // Falas que já chegam traduzidas (projeto reaberto, texto
+                // revisado à mão) ficam como estão.
+                let pending: Vec<usize> = (0..chunk.len()).filter(|i| chunk[*i].target_text.is_none()).collect();
                 let from = cfg.source_lang.clone().unwrap_or_else(Lang::en);
-                let translated = translator.translate(&texts, &from, &cfg.target_lang)?;
-                if translated.len() != chunk.len() {
-                    return Err(DubError::EngineFailed {
-                        engine: translator.info().name,
-                        stage: "translate",
-                        message: format!("esperava {} traduções, recebeu {}", chunk.len(), translated.len()),
-                    });
-                }
                 let mut out = chunk.to_vec();
-                for (s, t) in out.iter_mut().zip(translated) {
-                    s.target_text = Some(clean_caption_text(&t));
+                if !pending.is_empty() {
+                    let texts: Vec<&str> = pending.iter().map(|i| chunk[*i].source_text.as_str()).collect();
+                    let translated = translator.translate(&texts, &from, &cfg.target_lang)?;
+                    if translated.len() != pending.len() {
+                        return Err(DubError::EngineFailed {
+                            engine: translator.info().name,
+                            stage: "translate",
+                            message: format!("esperava {} traduções, recebeu {}", pending.len(), translated.len()),
+                        });
+                    }
+                    for (i, t) in pending.iter().zip(translated) {
+                        out[*i].target_text = Some(clean_caption_text(&t));
+                    }
                 }
                 // Tradução que cabe no tempo: frases que ficariam corridas
                 // ganham uma segunda tradução, mais curta, em vez de só acelerar.
-                let tight: Vec<usize> = out
+                let tight: Vec<usize> = pending
                     .iter()
-                    .enumerate()
-                    .filter(|(_, s)| !s.is_singing() && chars_per_sec(s) > cfg.max_chars_per_sec)
-                    .map(|(i, _)| i)
+                    .copied()
+                    .filter(|i| !out[*i].is_singing() && chars_per_sec(&out[*i]) > cfg.max_chars_per_sec)
                     .collect();
                 if !tight.is_empty() {
                     let srcs: Vec<&str> = tight.iter().map(|&i| chunk[i].source_text.as_str()).collect();
@@ -596,12 +701,42 @@ impl Pipeline {
                         // Primeira estimativa de velocidade: proporção de caracteres
                         // (barato e já evita um segundo passe de TTS na maioria dos casos).
                         let speed_hint = if pass_speed { estimate_speed(&seg.source_text, &text, &cfg_s.timing) } else { 1.0 };
-                        let mut audio =
-                            synthesizer.synthesize_segment(&seg, &text, &cfg_s.target_lang, ref_path.as_deref(), speed_hint)?;
-                        // Silêncio no começo do áudio do TTS vira atraso em relação à fala original.
-                        audio.trim_silence(0.01, 0.02);
                         let p = synth_dir.join(format!("seg_{:05}.wav", seg.index));
-                        audio.write_wav(&p)?;
+                        // Assinatura do áudio: o que a engine diz que o determina
+                        // (voz, modelo, revisão) mais texto, idioma e velocidade.
+                        let key = synthesizer.fingerprint(&seg).map(|fp| {
+                            crate::paths::stable_hash(
+                                format!("{fp}\u{1f}{}\u{1f}{:.2}\u{1f}{text}", cfg_s.target_lang, speed_hint).as_bytes(),
+                            )
+                        });
+                        let cached = match (&audio_cache, &key) {
+                            (Some(dir), Some(k)) => Some(dir.join(format!("{k}.wav"))),
+                            _ => None,
+                        };
+                        seg.audio_hash = key;
+                        if let Some(c) = cached.as_ref().filter(|c| c.is_file()) {
+                            std::fs::copy(c, &p)?;
+                            counts.reused.fetch_add(1, Ordering::Relaxed);
+                        } else {
+                            let mut audio = synthesizer.synthesize_segment(
+                                &seg,
+                                &text,
+                                &cfg_s.target_lang,
+                                ref_path.as_deref(),
+                                speed_hint,
+                            )?;
+                            // Silêncio no começo do áudio do TTS vira atraso em relação à fala original.
+                            audio.trim_silence(0.01, 0.02);
+                            audio.write_wav(&p)?;
+                            if let Some(c) = &cached {
+                                // Grava com outro nome e renomeia: um cache pela
+                                // metade (cancelamento, queda) nunca é lido.
+                                let tmp = c.with_extension("tmp");
+                                audio.write_wav(&tmp)?;
+                                std::fs::rename(&tmp, c)?;
+                            }
+                            counts.synthesized.fetch_add(1, Ordering::Relaxed);
+                        }
                         seg.dubbed_wav = Some(p);
                         Ok(seg)
                     })();
@@ -642,9 +777,6 @@ impl Pipeline {
         s_res?;
 
         out.sort_by_key(|s| s.index);
-        if self.config.match_voice {
-            match_voices(&out, self.stretcher.as_ref())?;
-        }
         Ok(out)
     }
 
@@ -850,7 +982,20 @@ impl Pipeline {
         std::fs::write(&srt_source, to_srt_source(&segments))?;
         report(Stage::Mix, 1, 1, "");
 
-        Ok(DubOutput { mixed_wav, voice_wav, background_wav: background, segments, srt, srt_source })
+        Ok(DubOutput {
+            mixed_wav,
+            voice_wav,
+            background_wav: background,
+            segments,
+            srt,
+            srt_source,
+            project_segments: Vec::new(),
+            voice_path: PathBuf::new(),
+            separated: false,
+            ducked,
+            synthesized: 0,
+            reused: 0,
+        })
     }
 }
 
@@ -1056,6 +1201,13 @@ fn cluster_by_pitch(segments: &mut [Segment], f0s: &[Option<f32>]) {
         last = k;
         s.speaker = Some(Speaker(name(k).into()));
     }
+}
+
+/// Contagem de falas geradas e reaproveitadas na síntese.
+#[derive(Default)]
+struct SynthCounts {
+    synthesized: std::sync::atomic::AtomicUsize,
+    reused: std::sync::atomic::AtomicUsize,
 }
 
 /// Ajuste de voz de um personagem: o mesmo para todas as falas dele.
@@ -1392,6 +1544,110 @@ mod tests {
         }
     }
 
+    /// Sintetizador de elenco para os testes de redublagem: uma voz por
+    /// falante, trocável, e um contador de falas realmente sintetizadas.
+    struct Cast {
+        voices: std::sync::Mutex<std::collections::HashMap<String, String>>,
+        revision: std::sync::atomic::AtomicUsize,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+    impl Cast {
+        fn new() -> Self {
+            Self { voices: Default::default(), revision: Default::default(), calls: Default::default() }
+        }
+        fn voice(&self, seg: &Segment) -> String {
+            let spk = seg.speaker.as_ref().map(|s| s.0.clone()).unwrap_or_default();
+            self.voices.lock().unwrap().get(&spk).cloned().unwrap_or_else(|| "padrao".into())
+        }
+        fn take_calls(&self) -> usize {
+            self.calls.swap(0, Ordering::Relaxed)
+        }
+    }
+    impl Engine for Cast {
+        fn info(&self) -> EngineInfo {
+            EngineInfo { name: "cast".into(), model: "m".into(), device: "cpu".into() }
+        }
+    }
+    impl Synthesizer for Cast {
+        fn synthesize(&self, text: &str, _: &Lang, _: Option<&Path>, _: f32) -> Result<AudioBuffer> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let n = 1600 * (text.split_whitespace().count() + 3);
+            Ok(AudioBuffer::new(16000, (0..n).map(|i| ((i as f32) * 0.05).sin() * 0.3).collect()))
+        }
+        fn voice_for(&self, seg: &Segment) -> Option<String> {
+            Some(self.voice(seg))
+        }
+        fn pin_voice(&self, speaker: &str, voice: &str) -> Result<()> {
+            self.voices.lock().unwrap().insert(speaker.into(), voice.into());
+            Ok(())
+        }
+        fn fingerprint(&self, seg: &Segment) -> Option<String> {
+            Some(format!("cast|{}|rev{}", self.voice(seg), self.revision.load(Ordering::Relaxed)))
+        }
+    }
+
+    #[test]
+    fn redub_regenerates_only_what_changed() {
+        let dir = std::env::temp_dir().join(format!("dub-redub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("in.wav");
+        AudioBuffer::silence(16000, 12.0).write_wav(&src).unwrap();
+        let cast = Arc::new(Cast::new());
+        let engines = EngineSet {
+            transcriber: Arc::new(crate::engines::Unused("transcrição")),
+            translator: Arc::new(crate::engines::Unused("tradução")),
+            synthesizer: cast.clone(),
+            separator: None,
+            diarizer: None,
+        };
+        let cfg = PipelineConfig { sample_rate: 16000, ..Default::default() };
+        let pipe = Pipeline::new(engines, cfg);
+        let job =
+            DubJob { audio: src.clone(), audio_hq: None, work_dir: dir.clone(), audio_cache: Some(dir.join("audio_cache")) };
+        let line = |i: usize, who: &str, text: &str| {
+            let mut s = Segment::new(i, 1.0 + 2.5 * i as f64, 3.0 + 2.5 * i as f64, "src");
+            s.speaker = Some(Speaker(who.into()));
+            s.target_text = Some(text.into());
+            s
+        };
+        let base = vec![line(0, "A", "um"), line(1, "B", "dois"), line(2, "A", "três"), line(3, "B", "quatro")];
+        let run = |segments: Vec<Segment>| {
+            let prepared = Prepared {
+                segments,
+                voice_path: src.clone(),
+                background_path: Some(src.clone()),
+                separated: false,
+                ducked: true,
+            };
+            let out = pipe.finish(&job, prepared, None).unwrap();
+            assert_eq!(out.synthesized, cast.take_calls(), "o contador do pipeline bate com a engine");
+            (out.synthesized, out.reused)
+        };
+
+        // Primeira dublagem: tudo é gerado (e nada é traduzido: já veio com texto).
+        assert_eq!(run(base.clone()), (4, 0));
+        // Reprocessar sem alterações: nenhum áudio regenerado.
+        assert_eq!(run(base.clone()), (0, 4));
+        // Alterar a tradução de uma fala: só ela.
+        let mut edited = base.clone();
+        edited[2].target_text = Some("três, revisado".into());
+        assert_eq!(run(edited.clone()), (1, 3));
+        // Trocar a voz de um personagem: só as falas dele.
+        cast.pin_voice("B", "outra").unwrap();
+        assert_eq!(run(edited.clone()), (2, 2));
+        // Corrigir o personagem de uma fala: só aquela fala.
+        edited[0].speaker = Some(Speaker("B".into()));
+        assert_eq!(run(edited.clone()), (1, 3));
+        // Voltar a voz antiga reaproveita o que já tinha sido gerado com ela.
+        cast.pin_voice("B", "padrao").unwrap();
+        assert_eq!(run(edited.clone()), (0, 4));
+        // Atualizar o motor ou o modelo de voz invalida os áudios dependentes.
+        cast.revision.store(1, Ordering::Relaxed);
+        assert_eq!(run(edited), (4, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn end_to_end_with_fakes() {
         let dir = std::env::temp_dir().join(format!("dub-pipe-{}", std::process::id()));
@@ -1404,8 +1660,9 @@ mod tests {
             EngineSet { transcriber: f.clone(), translator: f.clone(), synthesizer: f.clone(), separator: None, diarizer: None };
         let cfg = PipelineConfig { sample_rate: 16000, ..Default::default() };
         let (tx, rx) = crossbeam_channel::unbounded();
-        let out =
-            Pipeline::new(engines, cfg).run(&DubJob { audio: src, audio_hq: None, work_dir: dir.clone() }, Some(tx)).unwrap();
+        let out = Pipeline::new(engines, cfg)
+            .run(&DubJob { audio: src, audio_hq: None, work_dir: dir.clone(), audio_cache: None }, Some(tx))
+            .unwrap();
 
         assert_eq!(out.segments.len(), 2);
         assert_eq!(out.segments[0].target_text.as_deref(), Some("PT: Hello world."));
@@ -1498,7 +1755,9 @@ mod tests {
             match_loudness: false,
             ..Default::default()
         };
-        let out = Pipeline::new(engines, cfg).run(&DubJob { audio: src, audio_hq: None, work_dir: dir.clone() }, None).unwrap();
+        let out = Pipeline::new(engines, cfg)
+            .run(&DubJob { audio: src, audio_hq: None, work_dir: dir.clone(), audio_cache: None }, None)
+            .unwrap();
         // Mede no próprio resultado: voz (trilha dublada escalada) vs fundo.
         let (_, chans) = AudioBuffer::read_wav_channels(&out.mixed_wav).unwrap();
         let mixed = AudioBuffer::new(sr, chans[0].clone());
@@ -1538,7 +1797,9 @@ mod tests {
                 content: ContentMode::Auto,
                 ..Default::default()
             };
-            Pipeline::new(engines, cfg).run(&DubJob { audio: src.clone(), audio_hq: None, work_dir: dir.clone() }, None).unwrap()
+            Pipeline::new(engines, cfg)
+                .run(&DubJob { audio: src.clone(), audio_hq: None, work_dir: dir.clone(), audio_cache: None }, None)
+                .unwrap()
         };
         let out = run(false);
 

@@ -113,7 +113,7 @@ impl VideoInput {
                 None
             }
         };
-        Ok(DubJob { audio, audio_hq, work_dir: self.work_dir.clone() })
+        Ok(DubJob { audio, audio_hq, work_dir: self.work_dir.clone(), audio_cache: Some(self.work_dir.join("audio_cache")) })
     }
 
     /// Remuxa a trilha dublada no vídeo. Devolve o caminho do arquivo final.

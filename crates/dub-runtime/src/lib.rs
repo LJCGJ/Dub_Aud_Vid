@@ -4,14 +4,17 @@
 //!
 //! - [`engines`] — monta o `EngineSet` tentando engine nativa e caindo para Python;
 //! - [`job`] — executa uma dublagem de vídeo do início ao fim emitindo [`JobEvent`]s;
+//! - [`project`] — personagens, vozes e falas de um vídeo, para revisar e redublar só o que mudou;
 //! - [`doctor`] — diagnóstico de hardware, ferramentas, engines e modelos.
 
 pub mod doctor;
 pub mod engines;
 pub mod job;
+pub mod project;
 pub mod recommend;
 pub mod voices;
 
 pub use doctor::{doctor, DoctorReport, ToolStatus};
 pub use engines::{build, default_stretcher, EngineChoice, Impl};
-pub use job::{run_video_job, JobEvent, JobRequest, JobResult};
+pub use job::{installed_voices, run_redub, run_video_job, JobEvent, JobRequest, JobResult, RedubRequest};
+pub use project::{Character, CharacterSummary, Line, Project};

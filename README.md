@@ -255,6 +255,38 @@ minuto de cada uma. Os limites (0,50 de semelhança, 0,15 de folga) foram
 calibrados com 51 falas de três vozes; no teste narrador → personagem →
 narrador, a única fala marcada foi a que atravessa a troca de voz.
 
+**Projeto: revisar e redublar só o que mudou.** Toda dublagem deixa, na pasta
+de trabalho (`dub_work/<título>` ou `--work-dir`), um projeto com três coisas
+separadas: os **personagens** (`characters.json`: nome e voz de cada um), as
+**falas** (`segments.json`: tempo, texto, tradução e personagem) e o **áudio
+de cada fala** (`audio_cache/`). As vozes continuam sendo o catálogo
+instalado; o projeto só aponta para elas, então o mesmo personagem pode ter
+uma voz num vídeo e outra em outro.
+
+```
+dub project show   <pasta>                        # personagens, vozes e falas a revisar
+dub project rename <pasta> CHAR_001 "Marcus"      # não refaz áudio
+dub project voice  <pasta> Marcus pm_alex         # refaz só as falas do Marcus
+dub project assign <pasta> 6 Marcus               # fala 6 é do Marcus: refaz só ela
+dub project text   <pasta> 12 "Nova tradução."    # refaz só a fala 12
+dub project confirm <pasta> 6                     # a fala em dúvida estava certa
+dub project add    <pasta> "Claptrap" --voice pf_dora
+dub project voices                                # vozes instaladas
+dub project redub  <pasta>                        # gera o vídeo de novo
+```
+
+A redublagem não separa, não transcreve, não identifica falantes e não
+traduz: parte das trilhas e das falas guardadas. Cada fala tem uma
+**assinatura** feita de texto, idioma, velocidade, voz, arquivo do modelo de
+voz e revisão do código de síntese; o áudio só é gerado se não houver no
+cache um arquivo com essa assinatura. Por isso trocar o nome não refaz nada,
+trocar a voz de um personagem refaz só as falas dele, e atualizar um pacote de
+voz invalida só os áudios que dependiam dele. No teste com dois personagens
+(17 falas), a dublagem completa levou 6m27s e cada redublagem, cerca de 20 s:
+0 falas refeitas sem alterações, 3 ao trocar a voz de um personagem, 1 ao
+corrigir uma fala e 1 ao trocar uma tradução. Os arquivos são JSON e podem ser
+editados à mão; o Dub confere a consistência ao abrir.
+
 **Sem diarização, no máximo duas vozes:** uma masculina e uma feminina, e a
 segunda só aparece se tiver ao menos 3 trechos e 20% do tempo — um único
 personagem não troca de voz no meio do vídeo.

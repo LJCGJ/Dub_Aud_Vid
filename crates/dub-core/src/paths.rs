@@ -106,3 +106,31 @@ fn is_writable(dir: &std::path::Path) -> bool {
 pub fn find(kind: ModelKind, name: &str) -> Option<PathBuf> {
     model_dirs(kind).into_iter().map(|d| d.join(name)).find(|p| p.exists())
 }
+
+/// Hash FNV-1a de 64 bits em hexadecimal. Estável entre versões e plataformas
+/// (ao contrário do `DefaultHasher`), como um nome de arquivo de cache exige.
+pub fn stable_hash(bytes: &[u8]) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// Impressão digital barata de um arquivo de modelo: tamanho mais o hash do
+/// começo e do fim (64 KiB cada). Um modelo trocado por outra versão muda de
+/// impressão; copiar ou mover o mesmo arquivo, não.
+pub fn file_fingerprint(path: &std::path::Path) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    const CHUNK: u64 = 64 * 1024;
+    let Ok(mut f) = std::fs::File::open(path) else { return "ausente".into() };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut buf = Vec::new();
+    let _ = (&mut f).take(CHUNK).read_to_end(&mut buf);
+    if len > CHUNK {
+        let _ = f.seek(SeekFrom::Start(len - CHUNK.min(len)));
+        let _ = (&mut f).take(CHUNK).read_to_end(&mut buf);
+    }
+    format!("{len:x}-{}", stable_hash(&buf))
+}
