@@ -262,6 +262,9 @@ pub struct Prepared {
     pub separated: bool,
     /// O fundo é o original inteiro, abaixado sob a fala.
     pub ducked: bool,
+    /// Trechos (início, fim) com voz e quase nenhum texto reconhecido.
+    #[serde(default)]
+    pub unrecognized: Vec<(f64, f64)>,
 }
 
 /// Saída do pipeline.
@@ -289,6 +292,9 @@ pub struct DubOutput {
     pub separated: bool,
     #[serde(default)]
     pub ducked: bool,
+    /// Trechos (início, fim) com voz e quase nenhum texto reconhecido.
+    #[serde(default)]
+    pub unrecognized: Vec<(f64, f64)>,
     /// Falas cujo áudio foi gerado nesta execução.
     #[serde(default)]
     pub synthesized: usize,
@@ -419,7 +425,17 @@ impl Pipeline {
         for (i, s) in segments.iter_mut().enumerate() {
             s.index = i;
         }
-        report(Stage::Transcribe, 100, 100, &format!("{} segmentos", segments.len()));
+        // Voz sem texto: o transcritor achou voz, mas quase nenhuma palavra.
+        // Não há como dublar o que não foi reconhecido; o que dá é avisar.
+        let unrecognized = self.engines.transcriber.unrecognized();
+        let transcribe_msg = if unrecognized.is_empty() {
+            format!("{} segmentos", segments.len())
+        } else {
+            let at: Vec<String> = unrecognized.iter().map(|(a, _)| format!("{}:{:02}", *a as u64 / 60, *a as u64 % 60)).collect();
+            warn!(trechos = unrecognized.len(), em = %at.join(", "), "voz sem texto reconhecido: fala possivelmente perdida");
+            format!("{} segmentos; voz sem texto reconhecido em {}", segments.len(), at.join(", "))
+        };
+        report(Stage::Transcribe, 100, 100, &transcribe_msg);
         self.check_cancel()?;
 
         // 3. Diarização --------------------------------------------------------
@@ -503,7 +519,7 @@ impl Pipeline {
             }
         }
         self.check_cancel()?;
-        Ok(Prepared { segments, voice_path, background_path, separated, ducked })
+        Ok(Prepared { segments, voice_path, background_path, separated, ducked, unrecognized })
     }
 
     /// Etapas 4 a 6: traduz o que ainda não tem tradução, sintetiza (ou
@@ -516,7 +532,7 @@ impl Pipeline {
                 let _ = p.send(Progress { stage, done, total, message: msg.to_string() });
             }
         };
-        let Prepared { segments, voice_path, background_path, separated, ducked } = prepared;
+        let Prepared { segments, voice_path, background_path, separated, ducked, unrecognized } = prepared;
 
         // 4. Tradução ║ Síntese (paralelo) -------------------------------------
         let total = segments.len();
@@ -574,6 +590,7 @@ impl Pipeline {
         output.project_segments = project_segments;
         output.voice_path = voice_path;
         output.separated = separated;
+        output.unrecognized = unrecognized;
         output.synthesized = synthesized;
         output.reused = reused;
         report(Stage::Done, 1, 1, "concluído");
@@ -993,6 +1010,7 @@ impl Pipeline {
             voice_path: PathBuf::new(),
             separated: false,
             ducked,
+            unrecognized: Vec::new(),
             synthesized: 0,
             reused: 0,
         })
@@ -1310,12 +1328,16 @@ pub fn match_voices(segments: &[Segment], stretcher: &dyn Stretcher) -> Result<(
 pub fn estimate_genders(segments: &mut [Segment], voice: &AudioBuffer) {
     use std::collections::HashMap;
     let mut per_seg: Vec<Option<f32>> = Vec::with_capacity(segments.len());
+    let mut frames: Vec<Vec<f32>> = Vec::with_capacity(segments.len());
     for s in segments.iter_mut() {
         let piece = voice.slice_seconds(s.start, s.end);
-        let f0 = piece.median_f0();
+        let mut f = piece.f0_frames();
+        f.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let f0 = if f.len() >= 5 { Some(f[f.len() / 2]) } else { None };
         s.f0_hz = f0;
         s.brightness = piece.brightness();
         per_seg.push(f0);
+        frames.push(f);
     }
     // Sem diarização: no máximo uma voz masculina e uma feminina.
     if segments.iter().all(|s| s.speaker.is_none()) {
@@ -1345,6 +1367,22 @@ pub fn estimate_genders(segments: &mut [Segment], voice: &AudioBuffer) {
             None
         }
     };
+    // Gênero por falante pelo piso do tom de todas as falas dele juntas: mais
+    // firme que o voto pela mediana de cada trecho (ver `Gender::from_low_f0`).
+    let mut pooled: HashMap<String, Vec<f32>> = HashMap::new();
+    for (s, f) in segments.iter().zip(&frames) {
+        if let Some(spk) = &s.speaker {
+            pooled.entry(spk.0.clone()).or_default().extend_from_slice(f);
+        }
+    }
+    let by_floor: HashMap<String, crate::Gender> = pooled
+        .into_iter()
+        .filter(|(_, v)| v.len() >= 20)
+        .map(|(k, mut v)| {
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            (k, crate::Gender::from_low_f0(v[v.len() / 10]))
+        })
+        .collect();
     // Tom por falante (mediana), para a voz não oscilar trecho a trecho.
     let mut spk_f0: HashMap<String, Vec<f32>> = HashMap::new();
     for (s, f0) in segments.iter().zip(&per_seg) {
@@ -1367,6 +1405,10 @@ pub fn estimate_genders(segments: &mut [Segment], voice: &AudioBuffer) {
         }
     }
     for (s, f0) in segments.iter_mut().zip(&per_seg) {
+        if let Some(g) = s.speaker.as_ref().and_then(|spk| by_floor.get(&spk.0)) {
+            s.gender = Some(*g);
+            continue;
+        }
         s.gender = match (&s.speaker, f0) {
             (Some(spk), _) if votes.get(&spk.0).map(|(m, f)| m + f > 0.0).unwrap_or(false) => {
                 let (m, f) = votes[&spk.0];
@@ -1587,6 +1629,37 @@ mod tests {
     }
 
     #[test]
+    fn an_expressive_male_voice_is_not_taken_for_a_female_one() {
+        let sr = 16_000u32;
+        let tone = |f: f32, secs: f32| -> Vec<f32> {
+            (0..(sr as f32 * secs) as usize)
+                .map(|i| (2.0 * std::f32::consts::PI * f * i as f32 / sr as f32).sin() * 0.5)
+                .collect()
+        };
+        // Falante A: homem contando uma história — mediana em 175 Hz (acima do
+        // corte de 165 Hz), mas a voz desce a 115 Hz em parte de cada fala.
+        // Falante B: mulher — 220 Hz, descendo no máximo a 175 Hz.
+        let mut samples = Vec::new();
+        let mut segments = Vec::new();
+        for i in 0..4 {
+            let (who, high, low) = if i % 2 == 0 { ("A", 175.0, 115.0) } else { ("B", 220.0, 175.0) };
+            let start = samples.len() as f64 / sr as f64;
+            samples.extend(tone(high, 1.4));
+            samples.extend(tone(low, 0.6));
+            let mut s = Segment::new(i, start, samples.len() as f64 / sr as f64, "x");
+            s.speaker = Some(Speaker(who.into()));
+            segments.push(s);
+        }
+        estimate_genders(&mut segments, &AudioBuffer::new(sr, samples));
+        // Pela mediana de cada fala, A cairia do lado feminino.
+        assert!(segments[0].f0_hz.unwrap() > 165.0);
+        assert_eq!(segments[0].gender, Some(crate::Gender::Male));
+        assert_eq!(segments[2].gender, Some(crate::Gender::Male));
+        assert_eq!(segments[1].gender, Some(crate::Gender::Female));
+        assert_eq!(segments[3].gender, Some(crate::Gender::Female));
+    }
+
+    #[test]
     fn redub_regenerates_only_what_changed() {
         let dir = std::env::temp_dir().join(format!("dub-redub-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1619,6 +1692,7 @@ mod tests {
                 background_path: Some(src.clone()),
                 separated: false,
                 ducked: true,
+                unrecognized: Vec::new(),
             };
             let out = pipe.finish(&job, prepared, None).unwrap();
             assert_eq!(out.synthesized, cast.take_calls(), "o contador do pipeline bate com a engine");

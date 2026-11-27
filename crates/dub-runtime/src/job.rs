@@ -113,6 +113,9 @@ pub struct JobResult {
     pub synthesized_segments: usize,
     #[serde(default)]
     pub reused_segments: usize,
+    /// Trechos (início, fim) com voz e quase nenhum texto reconhecido.
+    #[serde(default)]
+    pub unrecognized_speech: Vec<(f64, f64)>,
 }
 
 /// Eventos emitidos durante o job, na ordem em que acontecem.
@@ -267,6 +270,7 @@ pub fn run_video_job(req: &JobRequest, cancel: Arc<AtomicBool>, mut on_event: im
         ducked: true,
         output: Some(final_path.clone()),
         transcript_source: transcript_source.clone(),
+        unrecognized: output.unrecognized.clone(),
     };
     match save_project(&work_dir, meta, &output, built_synth_info(&voice_of), |s| voice_of.voice_for(s)) {
         Ok(()) => on_event(JobEvent::Status { message: format!("projeto salvo em {}", work_dir.display()) }),
@@ -285,6 +289,7 @@ pub fn run_video_job(req: &JobRequest, cancel: Arc<AtomicBool>, mut on_event: im
         transcript_source,
         synthesized_segments: output.synthesized,
         reused_segments: output.reused,
+        unrecognized_speech: output.unrecognized.clone(),
         segments: output.segments,
         elapsed_secs: started.elapsed().as_secs(),
     };
@@ -496,6 +501,7 @@ pub fn run_redub(req: &RedubRequest, cancel: Arc<AtomicBool>, mut on_event: impl
         transcript_source: project.meta.transcript_source.clone(),
         synthesized_segments: output.synthesized,
         reused_segments: output.reused,
+        unrecognized_speech: output.unrecognized.clone(),
         segments: output.segments,
         elapsed_secs: started.elapsed().as_secs(),
     };

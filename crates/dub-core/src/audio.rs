@@ -268,12 +268,22 @@ impl AudioBuffer {
     /// oitava da autocorrelação simples). `None` se não há quadros vozeados o
     /// bastante. Serve para estimar se a voz é masculina ou feminina.
     pub fn median_f0(&self) -> Option<f32> {
+        let mut f0s = self.f0_frames();
+        if f0s.len() < 5 {
+            return None;
+        }
+        f0s.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        Some(f0s[f0s.len() / 2])
+    }
+
+    /// O f0 (Hz) de cada quadro com voz, pelo mesmo método de [`Self::median_f0`].
+    pub fn f0_frames(&self) -> Vec<f32> {
         let sr = self.sample_rate as f32;
         let w = (sr * 0.04) as usize; // 40 ms
         let tau_min = (sr / 400.0) as usize;
         let tau_max = (sr / 60.0) as usize;
         if self.samples.len() < w + tau_max + 1 {
-            return None;
+            return Vec::new();
         }
         let mut f0s: Vec<f32> = Vec::new();
         let mut d = vec![0.0f32; tau_max + 1];
@@ -320,11 +330,7 @@ impl AudioBuffer {
                 f0s.push(sr / tau as f32);
             }
         }
-        if f0s.len() < 5 {
-            return None;
-        }
-        f0s.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        Some(f0s[f0s.len() / 2])
+        f0s
     }
 
     /// "Brilho": fração da energia acima de ~2 kHz (filtro de um polo), 0..1.

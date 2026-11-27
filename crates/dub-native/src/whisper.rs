@@ -6,6 +6,7 @@
 
 use dub_core::engines::{Engine, EngineInfo, Transcriber};
 use dub_core::{AudioBuffer, Device, DubError, Lang, Result, Segment};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tracing::{info, warn};
@@ -19,6 +20,8 @@ pub struct WhisperTranscriber {
     model_name: String,
     device: Device,
     threads: usize,
+    /// Trechos da última transcrição com voz e quase nenhum texto.
+    unrecognized: Mutex<Vec<(f64, f64)>>,
 }
 
 impl WhisperTranscriber {
@@ -64,7 +67,14 @@ impl WhisperTranscriber {
             .map_err(|e| DubError::EngineUnavailable { engine: "whisper.cpp".into(), reason: e.to_string() })?;
 
         let model_name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| model.to_string());
-        Ok(Self { ctx, state: Mutex::new(state), model_name, device, threads: threads.max(1) })
+        Ok(Self {
+            ctx,
+            state: Mutex::new(state),
+            model_name,
+            device,
+            threads: threads.max(1),
+            unrecognized: Mutex::new(Vec::new()),
+        })
     }
 
     /// Verdadeiro se existe algum modelo resolvível com esse nome.
@@ -92,6 +102,10 @@ impl Transcriber for WhisperTranscriber {
     ) -> Result<Vec<Segment>> {
         self.run(audio, lang_hint, Some(on_progress))
     }
+
+    fn unrecognized(&self) -> Vec<(f64, f64)> {
+        self.unrecognized.lock().map(|u| u.clone()).unwrap_or_default()
+    }
 }
 
 impl WhisperTranscriber {
@@ -108,16 +122,161 @@ impl WhisperTranscriber {
     ) -> Result<Vec<Segment>> {
         let buf = AudioBuffer::read_wav(audio)?;
         let full = to_16k(&buf);
-        // O whisper "gruda" a primeira frase no começo de um silêncio longo (num
-        // teste, uma fala que começa aos 5,2 s saiu marcada em 0,0–4,2 s). A
-        // cura padrão é tirar os silêncios antes de transcrever e mapear os
-        // tempos de volta — assim nenhuma palavra pode cair onde não há voz.
-        let condensed = SpeechMap::build(&full, 16_000);
-        let samples = match &condensed {
-            Some(m) => m.samples.clone(),
-            None => full,
+        // Dois cuidados antes de entregar o áudio ao whisper:
+        //
+        // 1. Tirar os silêncios e mapear os tempos de volta. O whisper "gruda"
+        //    a primeira frase no começo de um silêncio longo (num teste, uma
+        //    fala que começa aos 5,2 s saiu marcada em 0,0–4,2 s).
+        // 2. Decodificar em blocos que começam numa fala e cabem numa janela
+        //    de 30 s. Num áudio longo o whisper avança sozinho de janela em
+        //    janela e pode pular uma janela inteira sem devolver nada: num
+        //    teste com troca de voz, 32 s de fala viraram 3 palavras, e os
+        //    mesmos 32 s decodificados sozinhos renderam 62.
+        let pieces = match SpeechMap::build(&full, 16_000) {
+            Some(m) => m.pieces.iter().map(|p| (p.1, p.2)).collect(),
+            None => vec![(0.0, full.len() as f64 / 16_000.0)],
         };
+        let chunks = plan_chunks(&full, &pieces);
+        let total = chunks.len().max(1);
+        let mut words: Vec<Word> = Vec::new();
+        let mut raw: Vec<RawSegment> = Vec::new();
+        let mut unrecognized: Vec<(f64, f64)> = Vec::new();
+        let mut retried = 0usize;
+        let mut recovered = 0usize;
+        for (k, chunk) in chunks.iter().enumerate() {
+            // Progresso do bloco dentro do total. O Arc precisa viver até o
+            // fim do bloco: o whisper só guarda uma referência fraca.
+            let scaled: Option<Arc<dyn Fn(u8) + Send + Sync>> = on_progress.clone().map(|outer| {
+                Arc::new(move |p: u8| outer(((k as f32 + p as f32 / 100.0) / total as f32 * 100.0) as u8))
+                    as Arc<dyn Fn(u8) + Send + Sync>
+            });
+            let (mut w, mut r) = self.decode_chunk(chunk, &full, lang_hint, scaled.clone())?;
+            // Segunda tentativa só onde há sinal de perda: partes do bloco
+            // com voz de sobra para tão pouco texto. O whisper às vezes deixa
+            // cair um pedaço mesmo dentro de uma janela.
+            for hole in chunk.holes(&w) {
+                retried += 1;
+                // Tudo que caiu entre o começo e o fim do buraco, pausas
+                // incluídas: é esse intervalo que a nova tentativa cobre.
+                let (ha, hb) = hole.span();
+                let inside = |x: &Word| (x.start + x.end) / 2.0 >= ha && (x.start + x.end) / 2.0 < hb;
+                let had = w.iter().filter(|x| inside(x)).count();
+                // O buraco é o bloco inteiro: decodificar igual daria o mesmo;
+                // tenta com os silêncios de volta e partido em dois.
+                let attempts: Vec<Vec<Chunk>> = if hole == *chunk {
+                    chunk.alternatives(&full)
+                } else if hb - ha <= 28.0 {
+                    // O trecho como está no original, com as pausas dele.
+                    vec![vec![Chunk { pieces: vec![(ha, hb - ha)] }]]
+                } else {
+                    vec![vec![hole.clone()]]
+                };
+                let mut best: Option<(Vec<Word>, Vec<RawSegment>)> = None;
+                for attempt in attempts {
+                    let mut aw: Vec<Word> = Vec::new();
+                    let mut ar: Vec<RawSegment> = Vec::new();
+                    for part in &attempt {
+                        let (pw, pr) = self.decode_chunk(part, &full, lang_hint, None)?;
+                        aw.extend(pw);
+                        ar.extend(pr);
+                    }
+                    let better = aw.len() >= had + 2 && aw.len() > best.as_ref().map(|b| b.0.len()).unwrap_or(0);
+                    if better && plausible(&aw, hole.secs()) {
+                        best = Some((aw, ar));
+                    }
+                }
+                if let Some((aw, ar)) = best {
+                    w.retain(|x| !inside(x));
+                    w.extend(aw);
+                    w.sort_by(|x, y| x.start.partial_cmp(&y.start).unwrap());
+                    r.retain(|x| (x.start + x.end) / 2.0 < ha || (x.start + x.end) / 2.0 >= hb);
+                    r.extend(ar);
+                    r.sort_by(|x, y| x.start.partial_cmp(&y.start).unwrap());
+                    recovered += 1;
+                }
+                let now = w.iter().filter(|x| inside(x)).count();
+                if hole.secs() >= 4.0 && (now as f64) < hole.secs() * 0.5 {
+                    unrecognized.push(hole.span());
+                }
+            }
+            // Depois de emendar, os segmentos do whisper já não numeram as
+            // palavras: cada palavra reinicia a contagem pelo tempo.
+            for (i, x) in w.iter_mut().enumerate() {
+                x.seg = i as i32;
+            }
+            let base = words.last().map(|x| x.seg + 1).unwrap_or(0);
+            let first = w.first().map(|x| x.seg).unwrap_or(0);
+            for mut x in w {
+                x.seg = base + (x.seg - first);
+                words.push(x);
+            }
+            raw.extend(r);
+            if let Some(cb) = &on_progress {
+                cb((((k + 1) as f32 / total as f32) * 100.0) as u8);
+            }
+        }
+        words.retain(|w| !w.text.trim().is_empty());
+        info!(
+            blocos = chunks.len(),
+            palavras = words.len(),
+            buracos = retried,
+            recuperados = recovered,
+            sem_texto = unrecognized.len(),
+            "transcrição por blocos de fala"
+        );
+        for (a, b) in &unrecognized {
+            warn!(
+                inicio = %format!("{a:.1}"),
+                fim = %format!("{b:.1}"),
+                "há voz neste trecho, mas quase nenhum texto foi reconhecido: a fala pode ter sido perdida"
+            );
+        }
+        if let Ok(mut u) = self.unrecognized.lock() {
+            *u = unrecognized;
+        }
+        if words_look_timed(&words) {
+            return Ok(merge_tiny(segments_from_words(&words, 0.6, 8.0)));
+        }
+        let mut out = Vec::with_capacity(raw.len());
+        for r in &raw {
+            out.push(Segment::new(out.len(), r.start, r.end.max(r.start + 0.05), r.text.clone()));
+        }
+        Ok(split_long(merge_tiny(out), 6.0))
+    }
 
+    /// Decodifica um bloco e devolve palavras e segmentos nos tempos do áudio original.
+    fn decode_chunk(
+        &self,
+        chunk: &Chunk,
+        full: &[f32],
+        lang_hint: Option<&Lang>,
+        on_progress: Option<Arc<dyn Fn(u8) + Send + Sync>>,
+    ) -> Result<(Vec<Word>, Vec<RawSegment>)> {
+        let samples = chunk.samples(full);
+        // Abaixo de ~1 s o whisper.cpp recusa o áudio.
+        if samples.len() < 16_000 {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let (mut words, mut raw) = self.decode(&samples, lang_hint, on_progress)?;
+        for w in &mut words {
+            w.start = chunk.to_original(w.start);
+            w.end = chunk.to_original(w.end).max(w.start);
+        }
+        for r in &mut raw {
+            r.start = chunk.to_original(r.start);
+            r.end = chunk.to_original(r.end).max(r.start);
+        }
+        Ok((words, raw))
+    }
+
+    /// Roda o whisper sobre `samples` (16 kHz mono) e devolve as palavras com
+    /// tempo e os segmentos crus, nos tempos de `samples`.
+    fn decode(
+        &self,
+        samples: &[f32],
+        lang_hint: Option<&Lang>,
+        on_progress: Option<Arc<dyn Fn(u8) + Send + Sync>>,
+    ) -> Result<(Vec<Word>, Vec<RawSegment>)> {
         let mut params = FullParams::new(SamplingStrategy::BeamSearch { beam_size: 5, patience: -1.0 });
         params.set_n_threads(self.threads as i32);
         params.set_translate(false);
@@ -147,7 +306,7 @@ impl WhisperTranscriber {
         }
 
         let mut state = self.state.lock().map_err(|_| DubError::ChannelClosed("whisper state"))?;
-        state.full(params, &samples).map_err(|e| DubError::EngineFailed {
+        state.full(params, samples).map_err(|e| DubError::EngineFailed {
             engine: "whisper.cpp".into(),
             stage: "transcribe",
             message: e.to_string(),
@@ -178,41 +337,33 @@ impl WhisperTranscriber {
                 let t0 = (d.t0 as f64 / 100.0).clamp(s0, s1);
                 let t1 = (d.t1 as f64 / 100.0).clamp(t0, s1);
                 if text.starts_with(' ') || words.is_empty() || words.last().map(|w| w.seg != i).unwrap_or(false) {
-                    words.push(Word { start: t0, end: t1, text: text.trim_start().to_string(), seg: i });
+                    words.push(Word { start: t0, end: t1, text: text.trim_start().to_string(), seg: i, p: d.p, tokens: 1 });
                 } else if let Some(w) = words.last_mut() {
                     w.text.push_str(&text);
                     w.end = w.end.max(t1);
+                    // Confiança da palavra: média da probabilidade dos seus tokens.
+                    w.p = (w.p * w.tokens as f32 + d.p) / (w.tokens + 1) as f32;
+                    w.tokens += 1;
                 }
             }
         }
-        words.retain(|w| !w.text.trim().is_empty());
-        if let Some(m) = &condensed {
-            for w in &mut words {
-                w.start = m.to_original(w.start);
-                w.end = m.to_original(w.end).max(w.start);
-            }
-        }
-        if words_look_timed(&words) {
-            let _ = &self.ctx;
-            return Ok(merge_tiny(segments_from_words(&words, 0.6, 8.0)));
-        }
-        let mut out = Vec::with_capacity(n as usize);
+        let mut raw = Vec::with_capacity(n as usize);
         for i in 0..n {
             let t0 = state.full_get_segment_t0(i).map_err(|e| wf(e.to_string()))? as f64 / 100.0;
             let t1 = state.full_get_segment_t1(i).map_err(|e| wf(e.to_string()))? as f64 / 100.0;
-            let text = state.full_get_segment_text_lossy(i).map_err(|e| wf(e.to_string()))?;
-            let text = text.trim().to_string();
+            let text = state.full_get_segment_text_lossy(i).map_err(|e| wf(e.to_string()))?.trim().to_string();
             if text.is_empty() || is_noise_marker(&text) {
                 continue;
             }
-            let (t0, t1) = match &condensed {
-                Some(m) => (m.to_original(t0), m.to_original(t1)),
-                None => (t0, t1),
-            };
-            out.push(Segment::new(out.len(), t0, t1.max(t0 + 0.05), text));
+            raw.push(RawSegment { start: t0, end: t1, text });
         }
-        let _ = &self.ctx;
-        Ok(split_long(merge_tiny(out), 6.0))
+        Ok((words, raw))
+    }
+
+    /// Diagnóstico: os segmentos crus do whisper para um áudio 16 kHz mono,
+    /// sem remoção de silêncios nem reagrupamento.
+    pub fn transcribe_raw(&self, samples: &[f32], lang_hint: Option<&Lang>) -> Result<Vec<RawSegment>> {
+        Ok(self.decode(samples, lang_hint, None)?.1)
     }
 }
 
@@ -247,6 +398,218 @@ fn is_noise_marker(t: &str) -> bool {
 
 /// Junta segmentos muito curtos (< 0,6 s) ao anterior — poucas palavras isoladas
 /// viram dublagens picotadas.
+/// Um bloco de fala entregue ao whisper de uma vez: pedaços do áudio
+/// original (início, duração, em segundos) emendados sem os silêncios.
+#[derive(Debug, Clone, PartialEq)]
+struct Chunk {
+    pieces: Vec<(f64, f64)>,
+}
+
+/// Um bloco nunca passa disso: tem que caber, com folga, na janela de 30 s.
+const MAX_CHUNK_SECS: f64 = 24.0;
+/// A partir daqui o bloco fecha na primeira pausa longa.
+const SOFT_CHUNK_SECS: f64 = 14.0;
+/// Pausa que conta como fim de assunto para fechar um bloco.
+const CHUNK_PAUSE_SECS: f64 = 0.8;
+/// Abaixo disso, um trecho com voz tem texto de menos.
+const THIN_WORDS_PER_SEC: f64 = 0.8;
+/// Voz mínima para um trecho ralo valer uma segunda tentativa.
+const HOLE_MIN_SECS: f64 = 3.0;
+
+impl Chunk {
+    fn secs(&self) -> f64 {
+        self.pieces.iter().map(|p| p.1).sum()
+    }
+
+    /// Começo e fim no áudio original.
+    fn span(&self) -> (f64, f64) {
+        let first = self.pieces.first().copied().unwrap_or((0.0, 0.0));
+        let last = self.pieces.last().copied().unwrap_or((0.0, 0.0));
+        (first.0, last.0 + last.1)
+    }
+
+    fn samples(&self, full: &[f32]) -> Vec<f32> {
+        let mut out = Vec::with_capacity((self.secs() * 16_000.0) as usize);
+        for (start, dur) in &self.pieces {
+            let a = ((start * 16_000.0) as usize).min(full.len());
+            let b = (((start + dur) * 16_000.0) as usize).min(full.len());
+            out.extend_from_slice(&full[a..b]);
+        }
+        out
+    }
+
+    /// Tempo dentro do bloco → tempo no áudio original.
+    fn to_original(&self, t: f64) -> f64 {
+        let mut acc = 0.0;
+        for (start, dur) in &self.pieces {
+            if t < acc + dur {
+                return start + (t - acc).max(0.0);
+            }
+            acc += dur;
+        }
+        self.span().1
+    }
+
+    /// Partes do bloco com voz de sobra para o texto reconhecido: pedaços
+    /// vizinhos com menos de [`THIN_WORDS_PER_SEC`], somando pelo menos
+    /// [`HOLE_MIN_SECS`] de voz. Fala comum passa de 2 palavras por segundo e
+    /// uma narração lenta fica perto de 1,7.
+    fn holes(&self, words: &[Word]) -> Vec<Chunk> {
+        let count = |p: &(f64, f64)| {
+            words.iter().filter(|w| (w.start + w.end) / 2.0 >= p.0 && (w.start + w.end) / 2.0 < p.0 + p.1).count() as f64
+        };
+        let mut holes: Vec<Chunk> = Vec::new();
+        let mut cur: Vec<(f64, f64)> = Vec::new();
+        let mut close = |cur: &mut Vec<(f64, f64)>| {
+            let secs: f64 = cur.iter().map(|p| p.1).sum();
+            let found: f64 = cur.iter().map(&count).sum();
+            if secs >= HOLE_MIN_SECS && found < secs * THIN_WORDS_PER_SEC {
+                holes.push(Chunk { pieces: std::mem::take(cur) });
+            } else {
+                cur.clear();
+            }
+        };
+        for p in &self.pieces {
+            // Pedaços de menos de 1 s não decidem nada sozinhos: seguem o vizinho.
+            let thin = p.1 < 1.0 || count(p) < p.1 * THIN_WORDS_PER_SEC;
+            if thin {
+                cur.push(*p);
+            } else {
+                close(&mut cur);
+            }
+        }
+        close(&mut cur);
+        holes
+    }
+
+    /// Outras formas de decodificar o mesmo trecho, para quando a primeira
+    /// devolveu texto de menos: o trecho inteiro com os silêncios (se couber
+    /// numa janela) e o bloco partido em dois.
+    fn alternatives(&self, full: &[f32]) -> Vec<Vec<Chunk>> {
+        let mut alts = Vec::new();
+        let (a, b) = self.span();
+        if b - a <= 28.0 && b - a > self.secs() + 0.5 {
+            alts.push(vec![Chunk { pieces: vec![(a, b - a)] }]);
+        }
+        if self.pieces.len() >= 2 {
+            let half = self.secs() / 2.0;
+            let mut acc = 0.0;
+            let mut cut = 1;
+            for (i, p) in self.pieces.iter().enumerate() {
+                acc += p.1;
+                if acc >= half {
+                    cut = (i + 1).clamp(1, self.pieces.len() - 1);
+                    break;
+                }
+            }
+            alts.push(vec![Chunk { pieces: self.pieces[..cut].to_vec() }, Chunk { pieces: self.pieces[cut..].to_vec() }]);
+        } else if self.secs() >= 8.0 {
+            let (start, dur) = self.pieces[0];
+            let mid = quietest(full, start + dur * 0.35, start + dur * 0.65);
+            alts.push(vec![Chunk { pieces: vec![(start, mid - start)] }, Chunk { pieces: vec![(mid, start + dur - mid)] }]);
+        }
+        alts
+    }
+}
+
+/// O instante mais quieto entre `from` e `to` (segundos), em quadros de 20 ms.
+fn quietest(full: &[f32], from: f64, to: f64) -> f64 {
+    let frame = 320usize;
+    let a = ((from * 16_000.0) as usize).min(full.len());
+    let b = ((to * 16_000.0) as usize).min(full.len());
+    let mut best = (f32::MAX, a);
+    let mut i = a;
+    while i + frame <= b {
+        let e: f32 = full[i..i + frame].iter().map(|v| v * v).sum();
+        if e < best.0 {
+            best = (e, i + frame / 2);
+        }
+        i += frame;
+    }
+    best.1 as f64 / 16_000.0
+}
+
+/// Agrupa os pedaços de voz em blocos para o whisper. Cada bloco começa numa
+/// fala e não passa de [`MAX_CHUNK_SECS`]; depois de [`SOFT_CHUNK_SECS`] ele
+/// fecha na primeira pausa de [`CHUNK_PAUSE_SECS`]. Um pedaço contínuo maior
+/// que o limite é partido no ponto mais quieto.
+fn plan_chunks(full: &[f32], pieces: &[(f64, f64)]) -> Vec<Chunk> {
+    // Pedaços longos demais primeiro.
+    let mut parts: Vec<(f64, f64)> = Vec::new();
+    for &(mut start, mut dur) in pieces {
+        while dur > MAX_CHUNK_SECS {
+            let cut = quietest(full, start + MAX_CHUNK_SECS * 0.6, start + MAX_CHUNK_SECS);
+            parts.push((start, cut - start));
+            dur -= cut - start;
+            start = cut;
+        }
+        if dur > 0.0 {
+            parts.push((start, dur));
+        }
+    }
+    let mut chunks: Vec<Chunk> = Vec::new();
+    let mut cur: Vec<(f64, f64)> = Vec::new();
+    let mut cur_secs = 0.0;
+    for p in parts {
+        let gap = cur.last().map(|l| p.0 - (l.0 + l.1)).unwrap_or(0.0);
+        let full_now = cur_secs + p.1 > MAX_CHUNK_SECS;
+        let natural = cur_secs >= SOFT_CHUNK_SECS && gap >= CHUNK_PAUSE_SECS;
+        if !cur.is_empty() && (full_now || natural) {
+            chunks.push(Chunk { pieces: std::mem::take(&mut cur) });
+            cur_secs = 0.0;
+        }
+        cur_secs += p.1;
+        cur.push(p);
+    }
+    if !cur.is_empty() {
+        chunks.push(Chunk { pieces: cur });
+    }
+    chunks
+}
+
+/// Uma segunda tentativa só vale se parecer fala: não mais de 5 palavras por
+/// segundo, sem a mesma sequência de três palavras repetida em laço (é assim
+/// que o whisper inventa texto onde não há) e com confiança razoável.
+fn plausible(words: &[Word], voiced_secs: f64) -> bool {
+    if (words.len() as f64) > voiced_secs.max(1.0) * 5.0 {
+        return false;
+    }
+    // Texto em que o próprio whisper não confia (probabilidade média dos
+    // tokens abaixo de 0,4) não entra no lugar do que havia.
+    if !words.is_empty() && words.iter().map(|w| w.p).sum::<f32>() / (words.len() as f32) < 0.4 {
+        return false;
+    }
+    let norm: Vec<String> =
+        words.iter().map(|w| w.text.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>()).collect();
+    let mut seen: HashMap<(&str, &str, &str), usize> = HashMap::new();
+    for t in norm.windows(3) {
+        let n = seen.entry((t[0].as_str(), t[1].as_str(), t[2].as_str())).or_default();
+        *n += 1;
+        if *n >= 3 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Um segmento como o whisper devolveu, antes de qualquer tratamento.
+#[derive(Debug, Clone)]
+pub struct RawSegment {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+/// Trechos mantidos: (início no condensado, início no original, duração), em segundos.
+pub type KeptPieces = Vec<(f64, f64, f64)>;
+
+/// Diagnóstico: o áudio que o whisper recebe depois da remoção de silêncios e
+/// os trechos mantidos, como (início no condensado, início no original,
+/// duração). `None` quando o áudio segue inteiro.
+pub fn condense(samples: &[f32]) -> Option<(Vec<f32>, KeptPieces)> {
+    SpeechMap::build(samples, 16_000).map(|m| (m.samples, m.pieces))
+}
+
 /// Áudio só com os trechos de voz (silêncios removidos) e o mapa para voltar
 /// aos tempos do áudio original.
 struct SpeechMap {
@@ -256,8 +619,7 @@ struct SpeechMap {
 }
 
 impl SpeechMap {
-    /// `None` quando não vale a pena: sem silêncio relevante (menos de 10% do
-    /// áudio) ou sem voz detectável — aí o áudio segue inteiro.
+    /// `None` quando não há voz detectável — aí o áudio segue inteiro.
     fn build(x: &[f32], sr: usize) -> Option<SpeechMap> {
         let frame = sr / 50; // 20 ms
         if frame == 0 || x.len() < frame * 50 {
@@ -293,8 +655,11 @@ impl SpeechMap {
         if regions.is_empty() {
             return None;
         }
-        // Folga de 0,15 s em cada ponta, sem sobrepor a região vizinha.
-        let pad = 8usize;
+        // Folga de 0,6 s em cada ponta, sem sobrepor a região vizinha: pausas
+        // de até 1,2 s ficam como são e só as mais longas encurtam. Com a
+        // folga antiga, de 0,15 s, as falas chegavam ao whisper coladas umas
+        // nas outras e ele deixava cair palavras (5 de 32 num trecho medido).
+        let pad = 30usize;
         let n = rms.len();
         let mut padded: Vec<(usize, usize)> = Vec::with_capacity(regions.len());
         for (k, (a, b)) in regions.iter().enumerate() {
@@ -302,10 +667,11 @@ impl SpeechMap {
             let hi = if k + 1 == regions.len() { n } else { (b + regions[k + 1].0) / 2 };
             padded.push((a.saturating_sub(pad).max(lo), (b + pad).min(hi)));
         }
+        // Mesmo com pouco silêncio a tirar, os pedaços valem: é por eles que
+        // cada bloco começa numa fala. Um bloco que começa em silêncio faz o
+        // whisper escrever texto onde não há voz (3 palavras nos 5 s mudos
+        // do começo de um vídeo, num teste).
         let kept: usize = padded.iter().map(|(a, b)| b - a).sum();
-        if kept * 10 > n * 9 {
-            return None;
-        }
         let mut samples = Vec::with_capacity(kept * frame);
         let mut pieces = Vec::with_capacity(padded.len());
         for (a, b) in padded {
@@ -317,6 +683,7 @@ impl SpeechMap {
     }
 
     /// Tempo no áudio condensado → tempo no áudio original.
+    #[cfg(test)]
     fn to_original(&self, t: f64) -> f64 {
         let mut last = self.pieces[0];
         for p in &self.pieces {
@@ -336,6 +703,9 @@ struct Word {
     end: f64,
     text: String,
     seg: i32,
+    /// Probabilidade média que o whisper deu aos tokens da palavra (0..1).
+    p: f32,
+    tokens: u32,
 }
 
 /// Os tempos por palavra só servem se avançam: com áudio ruim o whisper às
@@ -498,6 +868,105 @@ fn resolve_model(model: &str) -> Result<PathBuf> {
 mod tests {
     use super::*;
 
+    fn word(text: &str, t: f64) -> Word {
+        Word { start: t, end: t + 0.2, text: text.into(), seg: 0, p: 0.9, tokens: 1 }
+    }
+
+    #[test]
+    fn chunks_start_on_speech_and_fit_one_window() {
+        let full = vec![0.0f32; 16_000 * 200];
+        // 40 falas de 3 s separadas por 1 s de silêncio.
+        let pieces: Vec<(f64, f64)> = (0..40).map(|i| (i as f64 * 4.0, 3.0)).collect();
+        let chunks = plan_chunks(&full, &pieces);
+        assert!(chunks.len() >= 5);
+        for c in &chunks {
+            assert!(c.secs() <= MAX_CHUNK_SECS + 1e-6, "bloco de {}s não cabe na janela", c.secs());
+            // Fecha na primeira pausa longa depois do tamanho-alvo.
+            assert!(c.secs() >= SOFT_CHUNK_SECS || c == chunks.last().unwrap());
+        }
+        // Nada se perde nem se repete: os blocos cobrem todos os pedaços, em ordem.
+        let all: Vec<(f64, f64)> = chunks.iter().flat_map(|c| c.pieces.clone()).collect();
+        assert_eq!(all, pieces);
+    }
+
+    #[test]
+    fn a_long_unbroken_stretch_is_split_at_its_quietest_point() {
+        // 60 s contínuos, com um instante quieto perto dos 20 s.
+        let mut full = vec![0.5f32; 16_000 * 60];
+        for v in &mut full[16_000 * 20..16_000 * 20 + 800] {
+            *v = 0.0;
+        }
+        let chunks = plan_chunks(&full, &[(0.0, 60.0)]);
+        assert!(chunks.len() >= 3);
+        assert!(chunks.iter().all(|c| c.secs() <= MAX_CHUNK_SECS + 1e-6));
+        let first_end = chunks[0].span().1;
+        assert!((first_end - 20.0).abs() < 0.1, "cortou em {first_end}, não no ponto quieto");
+        let covered: f64 = chunks.iter().map(Chunk::secs).sum();
+        assert!((covered - 60.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn chunk_times_map_back_to_the_original_audio() {
+        let c = Chunk { pieces: vec![(10.0, 2.0), (15.0, 3.0)] };
+        assert_eq!(c.span(), (10.0, 18.0));
+        assert!((c.to_original(0.5) - 10.5).abs() < 1e-9);
+        // Depois do primeiro pedaço (2 s), o tempo cai no segundo, sem a pausa.
+        assert!((c.to_original(2.5) - 15.5).abs() < 1e-9);
+        assert!((c.to_original(99.0) - 18.0).abs() < 1e-9);
+        let full = vec![0.25f32; 16_000 * 20];
+        assert_eq!(c.samples(&full).len(), 16_000 * 5);
+    }
+
+    #[test]
+    fn a_stretch_with_voice_and_too_little_text_is_a_hole() {
+        // Bloco de quatro pedaços de 4 s; fala normal no 1º e no 4º, e só
+        // duas palavras nos 8 s do meio (o caso real: 4 palavras em 8 s).
+        let c = Chunk { pieces: vec![(0.0, 4.0), (5.0, 4.0), (10.0, 4.0), (15.0, 4.0)] };
+        let mut words: Vec<Word> = (0..8).map(|i| word("a", i as f64 * 0.5)).collect();
+        words.push(word("b", 6.0));
+        words.push(word("b", 11.0));
+        words.extend((0..8).map(|i| word("c", 15.0 + i as f64 * 0.5)));
+        let holes = c.holes(&words);
+        assert_eq!(holes, vec![Chunk { pieces: vec![(5.0, 4.0), (10.0, 4.0)] }]);
+        assert_eq!(holes[0].span(), (5.0, 14.0));
+        // Narração lenta, 1,7 palavra por segundo: nenhum buraco.
+        let slow: Vec<Word> = (0..40).map(|i| word("d", i as f64 * 0.58)).collect();
+        assert!(Chunk { pieces: vec![(0.0, 10.0), (10.5, 10.0)] }.holes(&slow).is_empty());
+        // Um "sim" de 2 s está certo: trecho curto não é buraco.
+        assert!(Chunk { pieces: vec![(0.0, 2.0)] }.holes(&[word("sim", 0.5)]).is_empty());
+        // Bloco inteiro ralo (3 palavras em 20 s): o buraco é o bloco, e as
+        // outras formas de decodificar incluem os silêncios de volta.
+        let whole = Chunk { pieces: vec![(0.0, 10.0), (13.0, 10.0)] };
+        let three: Vec<Word> = (0..3).map(|i| word("e", i as f64)).collect();
+        assert_eq!(whole.holes(&three), vec![whole.clone()]);
+        let alts = whole.alternatives(&vec![0.0f32; 16_000 * 30]);
+        assert_eq!(alts[0], vec![Chunk { pieces: vec![(0.0, 23.0)] }]);
+        assert_eq!(alts[1].len(), 2);
+    }
+
+    #[test]
+    fn a_retry_is_rejected_when_it_looks_invented() {
+        // Laço: a mesma sequência de três palavras de novo e de novo.
+        let looped: Vec<Word> = (0..30).map(|i| word(["thank", "you", "very"][i % 3], i as f64 * 0.3)).collect();
+        assert!(!plausible(&looped, 10.0));
+        // Texto demais para o tempo de voz.
+        let flood: Vec<Word> = (0..80).map(|i| word(&format!("w{i}"), i as f64 * 0.05)).collect();
+        assert!(!plausible(&flood, 4.0));
+        // Fala comum passa.
+        let fine: Vec<Word> = (0..20).map(|i| word(&format!("w{i}"), i as f64 * 0.5)).collect();
+        assert!(plausible(&fine, 10.0));
+        // O mesmo texto, mas com o whisper inseguro de cada palavra: fica de fora.
+        let unsure: Vec<Word> = fine
+            .iter()
+            .cloned()
+            .map(|mut w| {
+                w.p = 0.2;
+                w
+            })
+            .collect();
+        assert!(!plausible(&unsure, 10.0));
+    }
+
     #[test]
     fn speech_map_removes_silence_and_maps_back() {
         let sr = 16_000usize;
@@ -513,21 +982,33 @@ mod tests {
         noise(100, 115, &mut x); // e de 10,0 a 11,5 s
         let m = SpeechMap::build(&x, sr).expect("há silêncio para remover");
         let dur = m.samples.len() as f64 / sr as f64;
-        assert!(dur < 5.5, "condensado tem {dur}s");
-        // O começo do condensado é o começo da primeira fala (com a folga).
-        assert!((m.to_original(0.2) - 5.25).abs() < 0.2, "{}", m.to_original(0.2));
+        // 4,3 s de voz mais a folga de 0,6 s em cada ponta; dos 7,7 s de
+        // silêncio, sobram os que ficam dentro da folga.
+        assert!(dur < 7.0, "condensado tem {dur}s");
+        // O condensado começa 0,6 s antes da primeira fala (a folga).
+        assert!((m.to_original(0.7) - 5.3).abs() < 0.2, "{}", m.to_original(0.7));
         // Um instante dentro da segunda região volta para depois de 10 s.
         let t2 = m.pieces[1].0 + 0.5;
         assert!(m.to_original(t2) > 9.8 && m.to_original(t2) < 11.6);
-        // Áudio sem silêncio: não condensa.
+        // Áudio sem silêncio: um pedaço só, do começo ao fim.
         let mut y = vec![0.0f32; sr * 5];
         noise(0, 50, &mut y);
-        assert!(SpeechMap::build(&y, sr).is_none());
+        let whole = SpeechMap::build(&y, sr).expect("há voz");
+        assert_eq!(whole.pieces.len(), 1);
+        assert!((whole.pieces[0].2 - 5.0).abs() < 0.05);
+        // Pouco silêncio (menos de 10%) ainda é tirado das pontas: o bloco
+        // tem que começar na fala, não 1 s antes dela.
+        let mut z = vec![0.0f32; sr * 20];
+        noise(15, 200, &mut z);
+        let lead = SpeechMap::build(&z, sr).expect("há voz");
+        assert!(lead.pieces[0].1 > 0.8, "começa em {}", lead.pieces[0].1);
+        // Só silêncio: sem pedaços.
+        assert!(SpeechMap::build(&vec![0.0f32; sr * 5], sr).is_none());
     }
 
     #[test]
     fn words_regroup_on_pauses_and_sentences() {
-        let w = |a: f64, b: f64, t: &str| Word { start: a, end: b, text: t.into(), seg: 0 };
+        let w = |a: f64, b: f64, t: &str| Word { start: a, end: b, text: t.into(), seg: 0, p: 0.9, tokens: 1 };
         let words = vec![
             w(0.0, 0.3, "Old"),
             w(0.3, 0.7, "tales,"),

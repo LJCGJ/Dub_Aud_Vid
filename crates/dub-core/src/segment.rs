@@ -65,6 +65,22 @@ impl Gender {
             Gender::Female
         }
     }
+    /// Classifica pelo **piso** do tom: o 10º percentil do f0 de todos os
+    /// quadros de voz do falante. A mediana engana com vozes expressivas — um
+    /// homem contando uma história sobe a mediana para 150–170 Hz, em cima do
+    /// corte — mas o piso separa: medido em quatro vozes masculinas (duas
+    /// reais, duas sintéticas) ficou entre 107 e 121 Hz, com 18% a 34% dos
+    /// quadros abaixo de 130 Hz; numa voz feminina sintética, 157 Hz e nenhum
+    /// quadro abaixo de 130 Hz. É pouca voz feminina para calibrar: rever com
+    /// mais gravações.
+    pub fn from_low_f0(p10_hz: f32) -> Gender {
+        if p10_hz < 140.0 {
+            Gender::Male
+        } else {
+            Gender::Female
+        }
+    }
+
     pub fn label_pt(self) -> &'static str {
         match self {
             Gender::Male => "masculina",

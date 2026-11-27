@@ -38,6 +38,13 @@ pub trait Transcriber: Engine {
     ) -> Result<Vec<Segment>> {
         self.transcribe(audio, lang_hint)
     }
+
+    /// Trechos da última transcrição (início, fim, em segundos) em que há voz
+    /// mas quase nenhum texto saiu: fala possivelmente perdida, para o
+    /// usuário conferir. Engines que não medem isso devolvem vazio.
+    fn unrecognized(&self) -> Vec<(f64, f64)> {
+        Vec::new()
+    }
 }
 
 /// Traduz texto entre idiomas.

@@ -344,6 +344,14 @@ fn video(a: VideoArgs) -> Result<()> {
             doubtful.join(", ")
         );
     }
+    if !r.unrecognized_speech.is_empty() {
+        let at: Vec<String> = r
+            .unrecognized_speech
+            .iter()
+            .map(|(a, b)| format!("{}:{:02}–{}:{:02}", *a as u64 / 60, *a as u64 % 60, *b as u64 / 60, *b as u64 % 60))
+            .collect();
+        eprintln!("  ⚠ há voz, mas quase nenhum texto foi reconhecido em {}: a fala pode ter ficado sem dublagem", at.join(", "));
+    }
     if r.reused_segments > 0 {
         eprintln!("  falas: {} geradas, {} reaproveitadas do projeto", r.synthesized_segments, r.reused_segments);
     }

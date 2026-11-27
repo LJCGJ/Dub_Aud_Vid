@@ -255,6 +255,30 @@ minuto de cada uma. Os limites (0,50 de semelhança, 0,15 de folga) foram
 calibrados com 51 falas de três vozes; no teste narrador → personagem →
 narrador, a única fala marcada foi a que atravessa a troca de voz.
 
+**Transcrição por blocos de fala.** Antes de ir para o whisper, o áudio é
+dividido em blocos que começam numa fala e cabem numa janela de 30 s (até
+24 s de voz; depois de 14 s o bloco fecha na primeira pausa de 0,8 s). Num
+áudio longo o whisper avança sozinho de janela em janela e às vezes devolve
+uma janela quase vazia: num vídeo de teste com troca de voz, 32 s de fala
+viraram 4 palavras, e os mesmos 32 s decodificados sozinhos renderam 62. As
+pausas de até 1,2 s ficam como são (coladas, as falas perdiam palavras) e
+nenhum bloco começa em silêncio (aí o whisper escreve texto onde não há voz).
+Dentro de cada bloco, um trecho com 3 s ou mais de voz e menos de 0,8 palavra
+por segundo ganha uma segunda tentativa só para ele; ela só substitui o que
+havia se trouxer mais palavras, sem laços de repetição e com confiança média
+dos tokens de pelo menos 0,4. O que continuar com voz e quase sem texto é
+avisado no fim (`⚠ há voz, mas quase nenhum texto foi reconhecido em …`).
+Medido contra a transcrição de cada trecho decodificado sozinho (referência
+do próprio whisper, não humana): no vídeo com troca de voz, WER de 0,35 para
+0,07 e cobertura de 66% para 99%; num vídeo de um falante só, WER de 0,15
+para 0,11 e cobertura de 86% para 93%. O tempo de transcrição não mudou de
+forma mensurável (2m25s e 2m31s contra 2m28s antes, em 90 s de vídeo).
+
+**Gênero pelo piso do tom.** A voz masculina ou feminina de cada falante é
+decidida pelo 10º percentil do tom de todas as falas dele, não pela mediana:
+um homem contando uma história sobe a mediana para 150–170 Hz, em cima do
+corte, mas continua descendo abaixo de 130 Hz em parte do tempo.
+
 **Projeto: revisar e redublar só o que mudou.** Toda dublagem deixa, na pasta
 de trabalho (`dub_work/<título>` ou `--work-dir`), um projeto com três coisas
 separadas: os **personagens** (`characters.json`: nome e voz de cada um), as

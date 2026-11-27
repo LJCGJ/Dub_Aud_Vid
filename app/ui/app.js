@@ -301,6 +301,10 @@ function showResult(r) {
   if (r.rushed_segments > 0) {
     notes.push(`${r.rushed_segments} fala(s) ficaram aceleradas acima de 1,25× porque a tradução é bem mais longa que o original. Se soar corrido, aumente a "aceleração máxima" em Configurações ou use uma voz mais lenta.`);
   }
+  if ((r.unrecognized_speech || []).length > 0) {
+    const at = r.unrecognized_speech.map(([a]) => `${Math.floor(a / 60)}:${String(Math.floor(a % 60)).padStart(2, "0")}`).join(", ");
+    notes.push(`Há voz, mas quase nenhum texto foi reconhecido em ${at}: essa fala pode ter ficado sem dublagem.`);
+  }
   if (r.reused_segments > 0) {
     notes.push(`${r.synthesized_segments} fala(s) gerada(s) de novo e ${r.reused_segments} reaproveitada(s), porque nada mudou nelas.`);
   }

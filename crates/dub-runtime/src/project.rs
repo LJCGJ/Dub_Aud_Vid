@@ -61,6 +61,10 @@ pub struct ProjectMeta {
     pub output: Option<PathBuf>,
     #[serde(default)]
     pub transcript_source: String,
+    /// Trechos (início, fim) com voz e quase nenhum texto reconhecido na
+    /// transcrição: fala possivelmente perdida, para conferir.
+    #[serde(default)]
+    pub unrecognized: Vec<(f64, f64)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -392,6 +396,7 @@ impl Project {
             background_path: self.meta.background_path.as_deref().map(|p| self.resolve(p)),
             separated: self.meta.separated,
             ducked: self.meta.ducked,
+            unrecognized: self.meta.unrecognized.clone(),
         }
     }
 
@@ -434,6 +439,7 @@ mod tests {
             ducked: true,
             output: None,
             transcript_source: "áudio".into(),
+            unrecognized: Vec::new(),
         }
     }
 
