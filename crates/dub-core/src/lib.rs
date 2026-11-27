@@ -24,5 +24,5 @@ pub use backend::{Backend, Device, DeviceMode, DevicePlan, GpuFit, GpuKind, Perf
 pub use engines::{Diarizer, EngineSet, Separator, Synthesizer, Transcriber, Translator};
 pub use error::{DubError, Result};
 pub use pipeline::{ContentMode, DubJob, Pipeline, PipelineConfig, Progress, Stage};
-pub use segment::{Gender, Lang, Segment, SegmentKind, Speaker};
+pub use segment::{Gender, Lang, Segment, SegmentKind, Speaker, SpeakerStatus};
 pub use subtitles::SubtitleTranscriber;

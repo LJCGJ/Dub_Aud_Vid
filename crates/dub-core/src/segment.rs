@@ -31,6 +31,22 @@ impl From<&str> for Lang {
     }
 }
 
+/// Quão segura é a associação de uma fala a um personagem.
+///
+/// A dublagem nunca cria uma voz nova por causa de uma fala duvidosa: falas
+/// `Uncertain` e `Unknown` ficam com o personagem mais parecido e são
+/// listadas para revisão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpeakerStatus {
+    /// Parecida com um personagem e bem distante dos demais.
+    Confirmed,
+    /// Parecida com um personagem, mas sem folga: pode ser outro.
+    Uncertain,
+    /// Não se parece o bastante com ninguém, ou é curta demais para medir.
+    Unknown,
+}
+
 /// Gênero da voz original, estimado pelo tom (f0) do trecho isolado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -89,6 +105,13 @@ pub struct Segment {
     pub end: f64,
     /// Falante (preenchido pela diarização; `None` se desligada).
     pub speaker: Option<Speaker>,
+    /// Segurança da associação ao falante (`None` sem diarização ou se a
+    /// engine não informa).
+    #[serde(default)]
+    pub speaker_status: Option<SpeakerStatus>,
+    /// Semelhança (0..1) da voz do trecho com a do personagem atribuído.
+    #[serde(default)]
+    pub speaker_similarity: Option<f32>,
     /// Gênero estimado da voz original (para escolher a voz da dublagem).
     #[serde(default)]
     pub gender: Option<Gender>,
@@ -120,6 +143,8 @@ impl Segment {
             start,
             end,
             speaker: None,
+            speaker_status: None,
+            speaker_similarity: None,
             gender: None,
             f0_hz: None,
             brightness: None,

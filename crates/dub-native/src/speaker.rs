@@ -9,16 +9,27 @@
 //! trilha por baixo): dentro da mesma voz a semelhança mediana ficou entre
 //! 0,58 e 0,80; entre vozes diferentes, no máximo 0,40. O limiar de 0,35 na
 //! ligação média separou as três sem erro.
+//!
+//! Depois do agrupamento vem a **decisão** ([`decide`]): cada fala é comparada
+//! com a voz média de cada personagem e sai como confirmada, incerta ou
+//! desconhecida. Uma fala duvidosa nunca cria um personagem (e, com ele, uma
+//! voz nova na dublagem); fica com o mais parecido e é listada para revisão.
+//!
+//! Limites calibrados nas mesmas três vozes (51 falas), comparando cada fala
+//! com a voz média do falante sem contar a própria fala: do mesmo falante,
+//! entre 0,63 e 0,94; de outro falante, entre -0,03 e 0,38. `CONFIRM` (0,50)
+//! fica no meio dessa folga. São poucas vozes e nenhuma cena com vários
+//! personagens: os limites devem ser revistos com mais gravações.
 
 use crate::piper::{effective_device, ort_err, OrtEngine};
 use dub_core::engines::{Diarizer, Engine, EngineInfo};
 use dub_core::paths::{self, ModelKind};
-use dub_core::{AudioBuffer, Device, DubError, Result, Segment, Speaker};
+use dub_core::{AudioBuffer, Device, DubError, Result, Segment, Speaker, SpeakerStatus};
 use ort::value::Tensor;
 use realfft::RealFftPlanner;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tracing::info;
+use tracing::{info, warn};
 
 pub const DEFAULT_MODEL: &str = "wespeaker_en_voxceleb_resnet34";
 const SR: u32 = 16_000;
@@ -28,8 +39,18 @@ const SHIFT: usize = 160; // 10 ms
 const N_FFT: usize = 512;
 /// Semelhança média mínima para dois grupos serem a mesma voz.
 const SAME_SPEAKER: f32 = 0.35;
-/// Trechos mais curtos que isto dão uma impressão de voz pouco confiável.
+/// Semelhança mínima com a voz média do personagem para confirmar a fala.
+pub const CONFIRM: f32 = 0.50;
+/// Abaixo disso a fala não se parece com nenhum personagem.
+pub const REJECT: f32 = 0.40;
+/// Folga mínima entre o personagem mais parecido e o segundo.
+pub const MARGIN: f32 = 0.15;
+/// Um grupo só vira personagem com pelo menos duas falas ou este tempo de fala.
+pub const MIN_EVIDENCE_SECS: f64 = 4.0;
+/// Duração mínima de um trecho para entrar no agrupamento.
 const MIN_SECS: f64 = 1.0;
+/// Duração mínima para ao menos comparar o trecho com os personagens.
+const MIN_COMPARE_SECS: f64 = 0.4;
 
 pub struct SpeakerDiarizer {
     engine: OrtEngine,
@@ -200,6 +221,104 @@ pub fn cluster(embeddings: &[Vec<f32>], threshold: f32) -> Vec<usize> {
     label
 }
 
+/// Resultado da decisão para uma fala.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpeakerDecision {
+    /// Personagem atribuído (índice por ordem de aparição).
+    pub speaker: usize,
+    /// Semelhança com a voz média desse personagem.
+    pub similarity: f32,
+    /// Folga em relação ao segundo personagem mais parecido (1.0 se só há um).
+    pub margin: f32,
+    pub status: SpeakerStatus,
+}
+
+fn centroid(embeddings: &[Vec<f32>], members: &[usize], skip: Option<usize>) -> Option<Vec<f32>> {
+    let dim = embeddings.first()?.len();
+    let mut c = vec![0f32; dim];
+    let mut n = 0;
+    for m in members {
+        if Some(*m) == skip {
+            continue;
+        }
+        for (a, b) in c.iter_mut().zip(&embeddings[*m]) {
+            *a += b;
+        }
+        n += 1;
+    }
+    if n == 0 {
+        return None;
+    }
+    let norm = c.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-9);
+    c.iter_mut().for_each(|v| *v /= norm);
+    Some(c)
+}
+
+/// Camada de decisão entre o reconhecimento e a escolha da voz.
+///
+/// `clusterable[i]` diz se a fala `i` é longa o bastante para ajudar a
+/// formar personagens; as demais só são comparadas com os já formados.
+/// Devolve o número de personagens e a decisão de cada fala.
+///
+/// Regras:
+/// - um grupo só vira personagem com evidência (duas falas ou
+///   [`MIN_EVIDENCE_SECS`]); um grito ou sussurro isolado, que o agrupamento
+///   separaria, não ganha voz própria;
+/// - a fala é `Confirmed` quando se parece com um personagem
+///   ([`CONFIRM`]) e está longe dos outros ([`MARGIN`]); `Unknown` quando
+///   não se parece com ninguém ([`REJECT`]); `Uncertain` no meio;
+/// - em qualquer caso a fala fica com o personagem mais parecido — a dúvida
+///   não troca a voz para um personagem novo nem herda a da fala anterior.
+pub fn decide(embeddings: &[Vec<f32>], durations: &[f64], clusterable: &[bool]) -> (usize, Vec<SpeakerDecision>) {
+    let n = embeddings.len();
+    if n == 0 {
+        return (0, Vec::new());
+    }
+    let pool: Vec<usize> = (0..n).filter(|i| clusterable[*i]).collect();
+    let pool = if pool.is_empty() { (0..n).collect() } else { pool };
+    let pool_embs: Vec<Vec<f32>> = pool.iter().map(|i| embeddings[*i].clone()).collect();
+    let labels = cluster(&pool_embs, SAME_SPEAKER);
+    let n_groups = labels.iter().copied().max().unwrap_or(0) + 1;
+    let mut groups: Vec<Vec<usize>> = vec![Vec::new(); n_groups];
+    for (k, l) in pool.iter().zip(&labels) {
+        groups[*l].push(*k);
+    }
+    let secs = |g: &Vec<usize>| g.iter().map(|i| durations[*i]).sum::<f64>();
+    let mut cast: Vec<Vec<usize>> = groups.iter().filter(|g| g.len() >= 2 || secs(g) >= MIN_EVIDENCE_SECS).cloned().collect();
+    if cast.is_empty() {
+        // Nenhum grupo com evidência: fica o que mais falou.
+        let best = groups.iter().max_by(|a, b| secs(a).partial_cmp(&secs(b)).unwrap()).cloned().unwrap_or_default();
+        cast.push(best);
+    }
+    let decisions = (0..n)
+        .map(|i| {
+            let mut sims: Vec<(f32, usize)> = cast
+                .iter()
+                .enumerate()
+                .filter_map(|(k, members)| {
+                    // Sem contar a própria fala, para ela não se confirmar sozinha.
+                    let c = centroid(embeddings, members, Some(i)).or_else(|| centroid(embeddings, members, None))?;
+                    Some((cosine(&embeddings[i], &c), k))
+                })
+                .collect();
+            sims.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+            let (similarity, speaker) = sims[0];
+            let margin = sims.get(1).map(|s| similarity - s.0).unwrap_or(1.0);
+            // Personagem de uma fala só: ela é a própria referência.
+            let alone = cast[speaker].len() == 1 && cast[speaker][0] == i;
+            let status = if alone || (similarity >= CONFIRM && margin >= MARGIN) {
+                SpeakerStatus::Confirmed
+            } else if similarity < REJECT {
+                SpeakerStatus::Unknown
+            } else {
+                SpeakerStatus::Uncertain
+            };
+            SpeakerDecision { speaker, similarity, margin, status }
+        })
+        .collect();
+    (cast.len(), decisions)
+}
+
 impl Engine for SpeakerDiarizer {
     fn info(&self) -> EngineInfo {
         EngineInfo { name: "wespeaker".into(), model: self.name.clone(), device: self.engine.device().to_string() }
@@ -209,11 +328,11 @@ impl Engine for SpeakerDiarizer {
 impl Diarizer for SpeakerDiarizer {
     fn diarize(&self, audio: &Path, mut segments: Vec<Segment>) -> Result<Vec<Segment>> {
         let voice = AudioBuffer::read_wav(audio)?.resampled(SR);
-        // Impressão de voz dos trechos com duração suficiente.
+        // Impressão de voz de cada trecho com duração suficiente para medir.
         let mut idx: Vec<usize> = Vec::new();
         let mut embs: Vec<Vec<f32>> = Vec::new();
         for (i, s) in segments.iter().enumerate() {
-            if s.duration() < MIN_SECS {
+            if s.duration() < MIN_COMPARE_SECS {
                 continue;
             }
             let piece = voice.slice_seconds(s.start, s.end);
@@ -225,35 +344,60 @@ impl Diarizer for SpeakerDiarizer {
         if embs.is_empty() {
             return Ok(segments);
         }
-        let labels = cluster(&embs, SAME_SPEAKER);
-        let n_speakers = labels.iter().copied().max().unwrap_or(0) + 1;
+        let durations: Vec<f64> = idx.iter().map(|i| segments[*i].duration()).collect();
+        let clusterable: Vec<bool> = durations.iter().map(|d| *d >= MIN_SECS).collect();
+        let (n_speakers, decisions) = decide(&embs, &durations, &clusterable);
         let name = |k: usize| Speaker(format!("falante-{}", k + 1));
         let mut assigned: Vec<Option<usize>> = vec![None; segments.len()];
-        for (i, l) in idx.iter().zip(&labels) {
-            assigned[*i] = Some(*l);
+        for (i, d) in idx.iter().zip(&decisions) {
+            assigned[*i] = Some(d.speaker);
+            segments[*i].speaker_status = Some(d.status);
+            segments[*i].speaker_similarity = Some(d.similarity);
+            if d.status != SpeakerStatus::Confirmed {
+                warn!(
+                    inicio = %format!("{:.1}", segments[*i].start),
+                    falante = %name(d.speaker).0,
+                    semelhanca = %format!("{:.2}", d.similarity),
+                    folga = %format!("{:.2}", d.margin),
+                    estado = ?d.status,
+                    "fala sem certeza do falante: mantida com o personagem mais parecido"
+                );
+            }
         }
-        // Trechos curtos herdam o falante do vizinho mais próximo no tempo.
+        // Trechos curtos demais para medir: sem evidência acústica, ficam com
+        // o falante vizinho mais próximo no tempo e marcados como desconhecidos.
+        let measured = assigned.clone();
         for i in 0..segments.len() {
-            if assigned[i].is_some() {
+            if measured[i].is_some() {
                 continue;
             }
-            let prev = (0..i).rev().find(|k| assigned[*k].is_some());
-            let next = (i + 1..segments.len()).find(|k| assigned[*k].is_some());
+            let prev = (0..i).rev().find(|k| measured[*k].is_some());
+            let next = (i + 1..segments.len()).find(|k| measured[*k].is_some());
             assigned[i] = match (prev, next) {
                 (Some(p), Some(n)) => {
                     let dp = segments[i].start - segments[p].end;
                     let dn = segments[n].start - segments[i].end;
-                    assigned[if dp <= dn { p } else { n }]
+                    measured[if dp <= dn { p } else { n }]
                 }
-                (Some(p), None) => assigned[p],
-                (None, Some(n)) => assigned[n],
+                (Some(p), None) => measured[p],
+                (None, Some(n)) => measured[n],
                 (None, None) => Some(0),
             };
+            // Com um personagem só não há o que errar.
+            segments[i].speaker_status = Some(if n_speakers <= 1 { SpeakerStatus::Confirmed } else { SpeakerStatus::Unknown });
         }
         for (s, a) in segments.iter_mut().zip(&assigned) {
             s.speaker = a.map(name);
         }
-        info!(falantes = n_speakers, trechos = segments.len(), "falantes identificados");
+        let count = |st: SpeakerStatus| segments.iter().filter(|s| s.speaker_status == Some(st)).count();
+        info!(
+            falantes = n_speakers,
+            trechos = segments.len(),
+            confirmados = count(SpeakerStatus::Confirmed),
+            incertos = count(SpeakerStatus::Uncertain),
+            desconhecidos = count(SpeakerStatus::Unknown),
+            "falantes identificados"
+        );
         if let Ok(mut f) = self.found.lock() {
             *f = (0..n_speakers).map(name).collect();
         }
@@ -280,6 +424,58 @@ mod tests {
         // Tudo parecido: um grupo só.
         let one = cluster(&[vec![1.0, 0.0], vec![0.9, 0.44], vec![0.8, 0.6]], 0.35);
         assert!(one.iter().all(|l| *l == 0));
+    }
+
+    fn unit(v: &[f32]) -> Vec<f32> {
+        let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        v.iter().map(|x| x / n).collect()
+    }
+
+    #[test]
+    fn a_shout_from_a_known_speaker_does_not_become_a_new_character() {
+        // A fala três vezes; a quarta é um grito: semelhança ~0,45 com A,
+        // abaixo do limiar de agrupamento com cada fala isolada.
+        let a = [unit(&[1.0, 0.05, 0.0, 0.0]), unit(&[1.0, 0.0, 0.05, 0.0]), unit(&[1.0, -0.05, 0.0, 0.0])];
+        let shout = unit(&[0.45, 0.0, 0.0, 0.89]);
+        let embs = vec![a[0].clone(), a[1].clone(), shout, a[2].clone()];
+        let (n, d) = decide(&embs, &[3.0, 3.0, 1.2, 3.0], &[true; 4]);
+        assert_eq!(n, 1, "o grito não pode virar personagem");
+        assert_eq!(d[2].speaker, 0);
+        assert_eq!(d[2].status, SpeakerStatus::Uncertain);
+        assert!([0, 1, 3].iter().all(|i| d[*i].status == SpeakerStatus::Confirmed));
+    }
+
+    #[test]
+    fn a_line_between_two_characters_is_uncertain_and_keeps_the_cast() {
+        let a = [unit(&[1.0, 0.0, 0.05]), unit(&[1.0, 0.0, -0.05])];
+        let b = [unit(&[0.0, 1.0, 0.05]), unit(&[0.0, 1.0, -0.05])];
+        let between = unit(&[0.72, 0.69, 0.0]);
+        let embs = vec![a[0].clone(), b[0].clone(), between, a[1].clone(), b[1].clone()];
+        let (n, d) = decide(&embs, &[3.0, 3.0, 0.8, 3.0, 3.0], &[true, true, false, true, true]);
+        assert_eq!(n, 2);
+        assert_eq!(d[2].status, SpeakerStatus::Uncertain);
+        assert!(d[2].margin < MARGIN);
+        assert_eq!((d[0].speaker, d[1].speaker, d[3].speaker, d[4].speaker), (0, 1, 0, 1));
+        assert!([0, 1, 3, 4].iter().all(|i| d[*i].status == SpeakerStatus::Confirmed));
+    }
+
+    #[test]
+    fn a_new_voice_needs_evidence_to_become_a_character() {
+        let a = [unit(&[1.0, 0.05, 0.0]), unit(&[1.0, -0.05, 0.0])];
+        let c = unit(&[0.1, 0.0, 1.0]);
+        // Uma fala curta de uma voz nova: sem evidência, fica desconhecida.
+        let (n, d) = decide(&[a[0].clone(), c.clone(), a[1].clone()], &[3.0, 1.5, 3.0], &[true; 3]);
+        assert_eq!(n, 1);
+        assert_eq!(d[1].status, SpeakerStatus::Unknown);
+        // A mesma voz falando bastante vira personagem e se confirma.
+        let (n, d) = decide(&[a[0].clone(), c.clone(), a[1].clone()], &[3.0, 5.0, 3.0], &[true; 3]);
+        assert_eq!(n, 2);
+        assert_eq!((d[1].speaker, d[1].status), (1, SpeakerStatus::Confirmed));
+        // Ou falando duas vezes.
+        let c2 = unit(&[0.0, 0.1, 1.0]);
+        let (n, d) = decide(&[a[0].clone(), c, a[1].clone(), c2], &[3.0, 1.5, 3.0, 1.5], &[true; 4]);
+        assert_eq!(n, 2);
+        assert!(d.iter().all(|x| x.status == SpeakerStatus::Confirmed));
     }
 
     #[test]

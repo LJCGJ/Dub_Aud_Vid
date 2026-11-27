@@ -383,7 +383,17 @@ impl Pipeline {
             report(Stage::Diarize, 0, 1, "identificando falantes");
             segments = dia.diarize(&voice_path, segments)?;
             let n_spk = dia.speakers().len();
-            report(Stage::Diarize, 1, 1, &format!("{n_spk} falantes"));
+            let doubtful: Vec<String> = segments
+                .iter()
+                .filter(|s| matches!(s.speaker_status, Some(st) if st != crate::SpeakerStatus::Confirmed))
+                .map(|s| format!("{}:{:02}", s.start as u64 / 60, s.start as u64 % 60))
+                .collect();
+            let msg = if doubtful.is_empty() {
+                format!("{n_spk} falantes")
+            } else {
+                format!("{n_spk} falantes; {} falas sem certeza do falante (em {})", doubtful.len(), doubtful.join(", "))
+            };
+            report(Stage::Diarize, 1, 1, &msg);
         }
         self.check_cancel()?;
 

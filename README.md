@@ -244,6 +244,17 @@ pessoas só dividem uma voz quando o elenco acaba. Num teste com narrador →
 personagem de jogo → narrador, os dois foram separados e cada um ficou com a
 sua voz. `--no-diarize` desliga.
 
+**Na dúvida, a voz não troca:** depois do agrupamento, cada fala é comparada
+com a voz média de cada personagem e sai como *confirmada* (parecida com um e
+longe dos outros), *incerta* (parecida, mas sem folga) ou *desconhecida* (não
+se parece com ninguém, ou é curta demais para medir). Um grupo só vira
+personagem — e ganha voz própria — com duas falas ou 4 s de fala; um grito ou
+sussurro isolado continua com o personagem mais parecido. As falas não
+confirmadas são listadas no fim (`⚠ N falas sem certeza do falante`) com o
+minuto de cada uma. Os limites (0,50 de semelhança, 0,15 de folga) foram
+calibrados com 51 falas de três vozes; no teste narrador → personagem →
+narrador, a única fala marcada foi a que atravessa a troca de voz.
+
 **Sem diarização, no máximo duas vozes:** uma masculina e uma feminina, e a
 segunda só aparece se tiver ao menos 3 trechos e 20% do tempo — um único
 personagem não troca de voz no meio do vídeo.

@@ -326,6 +326,19 @@ fn video(a: VideoArgs) -> Result<()> {
             r.sung_segments
         );
     }
+    let doubtful: Vec<String> = r
+        .segments
+        .iter()
+        .filter(|s| matches!(s.speaker_status, Some(st) if st != dub_core::SpeakerStatus::Confirmed))
+        .map(|s| format!("{}:{:02}", s.start as u64 / 60, s.start as u64 % 60))
+        .collect();
+    if !doubtful.is_empty() {
+        eprintln!(
+            "  ⚠ {} falas sem certeza do falante, mantidas com o personagem mais parecido (confira em {})",
+            doubtful.len(),
+            doubtful.join(", ")
+        );
+    }
     if r.rushed_segments > 0 {
         eprintln!("  ⚠ {} segmentos acelerados acima de 1.25x (tradução longa)", r.rushed_segments);
     }
