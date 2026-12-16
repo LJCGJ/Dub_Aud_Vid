@@ -15,6 +15,7 @@ pub struct Choices {
     pub source: String,
     pub device: DeviceMode,
     pub performance: Performance,
+    pub quality: dub_runtime::Quality,
     pub whisper_model: String,
     pub voice: String,
     pub content: dub_core::ContentMode,
@@ -117,14 +118,38 @@ pub fn run(initial_source: Option<String>) -> Result<Choices> {
         perf_items.iter().position(|(p, _)| rec.as_ref().map(|r| r.performance.value == *p).unwrap_or(false)).unwrap_or(0);
     let performance = pick(&theme, "Uso do hardware", &perf_items, perf_default)?;
 
-    // 4. Modelo do whisper (só os instalados; oferece baixar) -------------------
-    let rec_model = rec.as_ref().map(|r| r.whisper_model.clone());
+    // 4. Qualidade: como num jogo, do Mínimo ao Ultra --------------------------
+    let rec_quality = rec.as_ref().map(|r| r.quality.value);
+    let quality_items: Vec<(dub_runtime::Quality, String)> = match &rec {
+        Some(r) => r
+            .quality_levels
+            .iter()
+            .map(|l| {
+                let q = l.preset.quality;
+                let note = match &l.blocked {
+                    Some(why) => format!(" [esta máquina não aguenta: {why}]"),
+                    None => rec_mark(rec_quality == Some(q)).to_string(),
+                };
+                (q, format!("{} — {}{note}", l.preset.label, l.preset.summary))
+            })
+            .collect(),
+        None => dub_runtime::Quality::ALL.iter().map(|q| (*q, format!("{} — {}", q.label(), q.preset().summary))).collect(),
+    };
+    if let Some(r) = &rec {
+        eprintln!("  recomendado: {} — {}", r.quality.value.label(), r.quality.reason);
+    }
+    let quality_default = quality_items.iter().position(|(q, _)| rec_quality == Some(*q)).unwrap_or(1);
+    let quality = pick(&theme, "Qualidade", &quality_items, quality_default)?;
+    let preset = quality.preset();
+
+    // 4b. Modelo do whisper: o do nível escolhido, podendo trocar ---------------
+    let model_reason = format!("é o modelo do nível {}", preset.label);
     let whisper_model = pick_model(
         &theme,
         dub_core::paths::ModelKind::Whisper,
         "Modelo de transcrição (whisper)",
-        rec_model.as_ref().map(|r| r.value.as_str()).unwrap_or("medium"),
-        rec_model.as_ref().map(|r| r.reason.as_str()),
+        &preset.whisper_model,
+        Some(model_reason.as_str()),
     )?;
 
     // 5. Voz ----------------------------------------------------------------------
@@ -147,10 +172,11 @@ pub fn run(initial_source: Option<String>) -> Result<Choices> {
     eprintln!();
     eprintln!("Comando equivalente (para repetir sem perguntas):");
     eprintln!(
-        "  dub video \"{}\" --device {} --performance {} --whisper-model {} --voice {} --content {} -o \"{}\"",
+        "  dub video \"{}\" --device {} --performance {} --quality {} --whisper-model {} --voice {} --content {} -o \"{}\"",
         source,
         device,
         perf_name(performance),
+        quality.id(),
         whisper_model,
         voice,
         content,
@@ -161,7 +187,7 @@ pub fn run(initial_source: Option<String>) -> Result<Choices> {
         bail!("cancelado");
     }
 
-    Ok(Choices { source, device, performance, whisper_model, voice, content, out: Some(out) })
+    Ok(Choices { source, device, performance, quality, whisper_model, voice, content, out: Some(out) })
 }
 
 /// Largura útil do terminal para uma linha de opção. O menu redesenha

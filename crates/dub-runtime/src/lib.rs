@@ -11,6 +11,7 @@ pub mod doctor;
 pub mod engines;
 pub mod job;
 pub mod project;
+pub mod quality;
 pub mod recommend;
 pub mod voices;
 
@@ -18,3 +19,4 @@ pub use doctor::{doctor, DoctorReport, ToolStatus};
 pub use engines::{build, default_stretcher, EngineChoice, Impl};
 pub use job::{installed_voices, run_redub, run_video_job, JobEvent, JobRequest, JobResult, RedubRequest};
 pub use project::{Character, CharacterSummary, Line, Project};
+pub use quality::{recommend_quality, Quality, QualityPreset};

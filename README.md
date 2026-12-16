@@ -32,14 +32,49 @@ já traz ffmpeg, yt-dlp, onnxruntime e os dados do espeak-ng — não precisa de
 | macOS (Apple Silicon) | ✔ `.dmg` | Instale o ffmpeg: `brew install ffmpeg`. Macs Intel: compile localmente (`--target x86_64-apple-darwin`). |
 | Linux x64 | ✔ `.deb` / `.AppImage` | Ubuntu 22.04+ / Debian 12+; precisa de `ffmpeg` e `webkit2gtk`. |
 
+### Mínimo e recomendado
+
+| | Mínimo | Recomendado |
+|---|---|---|
+| Sistema | Windows 10 (x64), macOS (Apple Silicon) ou Linux x64 | o mesmo |
+| Processador | 2 núcleos, x86-64 com AVX2 (Intel de 2013 em diante, AMD Ryzen) | 6 núcleos ou mais |
+| Memória | 4 GB (2 GB livres) | 16 GB |
+| Placa de vídeo | não precisa | não precisa; dedicada com 4 GB ou mais libera o nível Ultra |
+| Disco (modelos) | 1 GB | 3 GB |
+| Nível de qualidade | Mínimo | Alto |
+| O que esperar | dublagem em cerca de 1,3× a duração do vídeo; a música original fica abaixada sob a voz | transcrição mais precisa e voz separada do fundo |
+
+### Níveis de qualidade
+
+Como num jogo, o Dub tem níveis de qualidade e escolhe sozinho o mais alto que
+a máquina aguenta (`--quality auto`, o padrão; *Qualidade → Automático* no
+app). `dub doctor` mostra o nível recomendado e, para cada nível acima, o que
+falta. Dá para forçar um nível (`--quality minimo|medio|alto|ultra`) e trocar
+qualquer escolha dele à mão (`--whisper-model`, `--no-separate`).
+
+| Nível | Transcrição | Voz e fundo | Pede | Tempo¹ | Pico de RAM¹ | Modelos |
+|---|---|---|---|---|---|---|
+| **Mínimo** | whisper `base.en` (só inglês) | sem separação: o áudio original fica abaixado sob a dublagem | 2 núcleos, 2 GB livres | 1,3× | 1,7 GB | 0,8 GB |
+| **Médio** | whisper `small` | separados (MDX-Net) | 2 núcleos, 3,5 GB livres | 3,8× | 3,0 GB | 1,2 GB |
+| **Alto** | whisper `medium` | separados | 6 núcleos, 5 GB livres | 7,4× em 2 núcleos² | 4,1 GB | 2,2 GB |
+| **Ultra** | whisper `large-v3-turbo` | separados | GPU dedicada com 4 GB | não medido | não medido | 1,3 GB |
+
+¹ Medido dublando um vídeo de 98 s numa máquina de 2 núcleos, 8 GB e sem placa
+de vídeo, com o uso de hardware padrão. O tempo é em relação à duração do
+vídeo: 3,8× quer dizer cerca de 6 minutos para esse vídeo.
+² O Alto não é recomendado em 2 núcleos; com 6 ou mais o tempo cai, mas ainda
+não foi medido. O Ultra ainda não foi medido em nenhuma máquina.
+
+Em todos os níveis as vozes são as mesmas (Piper e Kokoro), com identificação
+de falantes e uma voz por personagem. Clonagem do timbre original ainda não
+faz parte de nenhum nível.
+
 - **CPU:** x86-64 com **AVX2** (Intel a partir de 2013 / AMD Ryzen). Os binários da release são compilados nesse nível (`native/cmake/ggml-portable.cmake`); quem compila localmente ganha otimização para a própria CPU.
-- **RAM:** 8 GB (whisper `medium` + tradutor + voz ocupam ~3 GB durante a dublagem). Com `large-v3`, 16 GB.
 - **Placa de vídeo: não é necessária.** Tudo roda na CPU. Se houver uma, o instalador do Windows a usa **automaticamente**, sem instalar CUDA: whisper via Vulkan e voz via DirectML — NVIDIA, AMD ou Intel, inclusive placas modestas como uma GT 1030. Se o modelo não couber na VRAM com 20 % de folga, aquela etapa fica na CPU e o app avisa (use `medium-q5_0` ou `small` em placas de 2 GB). Quem compila localmente com NVIDIA pode usar `native-cuda` para o máximo de desempenho.
 - **GPU integrada (Intel Iris/UHD, AMD APU):** o whisper roda *mais devagar* nela do que na CPU (ela divide a RAM e tem pouca força de cálculo), então no modo automático a transcrição fica na CPU e só a voz vai para a GPU. Medido numa Iris Xe: whisper `medium` levou 12 min para 3 min de áudio via Vulkan, contra ~2 min na CPU.
 - **Onde processar (`--device` na CLI, "Onde processar" no app):** `auto` decide pelo hardware (GPU dedicada faz tudo; integrada só a voz); `split` divide — transcrição na CPU e voz na GPU, em paralelo; `gpu` manda tudo para a GPU; `cpu` ignora a GPU. A tela do trabalho e o `dub doctor` mostram **onde cada etapa roda e por quê**. A tradução fica sempre na CPU.
 - **Recomendações calculadas, não fixas:** o assistente da CLI (`dub`) e o app marcam "(recomendado)" em *onde processar*, *uso do hardware*, *modelo do whisper* e *voz* a partir do que foi detectado nesta máquina — GPU integrada ou dedicada, VRAM, RAM livre e núcleos — com o motivo ao lado. `dub doctor` mostra o mesmo.
 - **Uso do hardware:** o modo *Equilibrado* (padrão) deixa um núcleo livre e roda com prioridade abaixo do normal, para o PC continuar respondendo; *Econômico* usa metade dos núcleos e nenhuma GPU; *Máximo* usa tudo. Se a RAM livre não comporta o modelo com folga, o app troca por um modelo menor já instalado (e avisa) em vez de deixar a máquina entrar em swap. Nenhum ajuste de clock ou voltagem é feito — a GPU é usada pelas mesmas APIs de um jogo, e o driver controla temperatura e consumo.
-- **Disco:** ~2 GB para o conjunto padrão de modelos.
 - **Internet:** só para baixar modelos (uma vez) e vídeos do YouTube. A dublagem em si é 100% offline.
 
 ## Como funciona
@@ -154,7 +189,8 @@ workflow e no catálogo (`crates/dub-models/src/catalog.rs`).
   `pt_BR-edresson-low`. Um pacote de voz = `.onnx` + `.onnx.json`.
   Precisa da `onnxruntime` (DLL ao lado do exe, `DUB_ORT_LIB`, ou a do pacote
   Python `onnxruntime`) e da pasta `espeak-ng-data` (ao lado do exe,
-  `DUB_ESPEAK_DATA`, ou a do pacote Python `piper-tts`). O `dub doctor` mostra
+  `DUB_ESPEAK_DATA`, ou a do pacote Python `piper-tts` até a versão 1.8; as
+  seguintes não trazem mais a pasta). O `dub doctor` mostra
   o que foi encontrado.
 - **Kokoro** (Python): `--tts kokoro --voice pf_dora` (fem.) / `pm_alex`, `pm_santa`.
 - **XTTS** (Python, clonagem): `--tts xtts`. Usa o próprio trecho do falante como referência.

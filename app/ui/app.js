@@ -116,8 +116,85 @@ function fillSelects() {
   const installedW = doctor.models.filter((m) => m.kind === "whisper" && m.installed).map((m) => m.name);
   const recW = rec && installedW.includes(rec.whisper_model.value) ? rec.whisper_model.value : null;
   ws.value = installedW.includes(settings.whisper_model) ? settings.whisper_model : recW || installedW[0] || "";
+  fillQuality();
   markRecommended();
 }
+
+// Níveis de qualidade, como os de um jogo. O nível escolhe o modelo de
+// transcrição e a separação de voz e fundo; mexer nelas à mão vira "Personalizado".
+function qualityLevels() {
+  return (doctor.recommended && doctor.recommended.quality_levels) || [];
+}
+
+function resolvedQuality() {
+  const q = settings.quality || "auto";
+  if (q !== "auto") return qualityLevels().find((l) => l.id === q) || null;
+  const rec = doctor.recommended && doctor.recommended.quality;
+  return rec ? qualityLevels().find((l) => l.quality === rec.value) || null : null;
+}
+
+function fillQuality() {
+  const qs = $("#quality");
+  const rec = doctor.recommended && doctor.recommended.quality;
+  const recLevel = rec ? qualityLevels().find((l) => l.quality === rec.value) : null;
+  qs.innerHTML = "";
+  const add = (value, text, title) => {
+    const o = document.createElement("option");
+    o.value = value;
+    o.textContent = text;
+    if (title) o.title = title;
+    qs.appendChild(o);
+  };
+  add("auto", recLevel ? `Automático — ${recLevel.label} nesta máquina` : "Automático", rec ? rec.reason : "");
+  for (const l of qualityLevels()) {
+    const note = l.blocked ? ` (esta máquina não aguenta: ${l.blocked})` : recLevel && recLevel.id === l.id ? " (recomendado)" : "";
+    add(l.id, `${l.label} — ${l.summary}${note}`, l.blocked || "");
+  }
+  add("custom", "Personalizado — as escolhas feitas à mão");
+  qs.value = [...qs.options].some((o) => o.value === settings.quality) ? settings.quality : "auto";
+  applyQuality();
+}
+
+// Leva o nível escolhido para o modelo de transcrição e a separação.
+function applyQuality() {
+  const hint = $("#quality-hint");
+  const level = settings.quality === "custom" ? null : resolvedQuality();
+  if (!level) {
+    hint.textContent = settings.quality === "custom" ? "Usando o modelo de transcrição e a separação escolhidos à mão." : "";
+    return;
+  }
+  const installed = doctor.models.some((m) => m.kind === "whisper" && m.installed && m.name === level.whisper_model);
+  settings.separate = level.separate;
+  const sep = $("#s-separate");
+  if (sep) sep.checked = level.separate;
+  if (installed) {
+    $("#whisper").value = level.whisper_model;
+    settings.whisper_model = level.whisper_model;
+  }
+  const parts = [level.separate ? "separa voz e fundo" : "sem separar voz e fundo"];
+  parts.unshift(`transcrição ${WHISPER_LABELS[level.whisper_model] || level.whisper_model}`);
+  let text = `${level.label}: ${parts.join(", ")}.`;
+  if (!installed) text += ` O modelo ${level.whisper_model} não está baixado: baixe em Modelos, ou a transcrição usa o que está selecionado.`;
+  if (level.blocked) text += ` Atenção: este nível ${level.blocked}; pode ficar lento ou faltar memória.`;
+  hint.textContent = text;
+}
+
+$("#quality").addEventListener("change", async () => {
+  settings.quality = $("#quality").value;
+  applyQuality();
+  await saveSettings();
+});
+// Trocar o modelo à mão sai do nível: passa a valer a escolha do usuário.
+$("#whisper").addEventListener("change", async () => {
+  const level = resolvedQuality();
+  if (settings.quality !== "custom" && (!level || level.whisper_model !== $("#whisper").value)) {
+    settings.quality = "custom";
+    $("#quality").value = "custom";
+    applyQuality();
+  }
+  settings.whisper_model = $("#whisper").value;
+  await saveSettings();
+});
 
 // "(recomendado)" nos seletores de processamento, calculado pelo hardware desta máquina.
 function markRecommended() {
@@ -563,6 +640,13 @@ function readSettingsForm() {
   settings.performance = $("#s-perf").value;
   settings.device_mode = $("#s-device").value;
   settings.separate = $("#s-separate").checked;
+  // Mexer na separação à mão sai do nível de qualidade.
+  const level = settings.quality === "custom" ? null : resolvedQuality();
+  if (level && level.separate !== settings.separate) {
+    settings.quality = "custom";
+    $("#quality").value = "custom";
+    applyQuality();
+  }
   settings.diarize = $("#s-diarize").checked;
 }
 $("#view-settings").addEventListener("input", () => {

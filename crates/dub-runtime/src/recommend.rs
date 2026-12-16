@@ -17,6 +17,20 @@ pub struct Recommendations {
     pub performance: Recommendation<Performance>,
     pub whisper_model: Recommendation<String>,
     pub voice: Recommendation<String>,
+    /// Nível de qualidade mais alto que a máquina aguenta.
+    pub quality: Recommendation<crate::quality::Quality>,
+    /// Todos os níveis, com o motivo de cada um que a máquina não aguenta.
+    pub quality_levels: Vec<QualityLevel>,
+}
+
+/// Um nível de qualidade visto desta máquina.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QualityLevel {
+    #[serde(flatten)]
+    pub preset: crate::quality::QualityPreset,
+    pub id: String,
+    /// `None` se a máquina aguenta; senão, o que falta.
+    pub blocked: Option<String>,
 }
 
 pub fn recommend(b: &Backend) -> Recommendations {
@@ -80,7 +94,12 @@ pub fn recommend(b: &Backend) -> Recommendations {
         reason: "escolhe voz masculina ou feminina conforme a voz original de cada trecho".into(),
     };
 
-    Recommendations { device, performance, whisper_model, voice }
+    let quality = crate::quality::recommend_quality(b);
+    let quality_levels = crate::quality::Quality::ALL
+        .iter()
+        .map(|q| QualityLevel { preset: q.preset(), id: q.id().into(), blocked: q.fits(b).err() })
+        .collect();
+    Recommendations { device, performance, whisper_model, voice, quality, quality_levels }
 }
 
 #[cfg(test)]

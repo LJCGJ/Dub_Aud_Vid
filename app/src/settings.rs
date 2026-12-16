@@ -10,6 +10,9 @@ use tracing::{info, warn};
 pub struct Settings {
     /// Pasta onde salvar os vídeos dublados (vazio = ao lado do original / Vídeos).
     pub output_dir: Option<PathBuf>,
+    /// Nível de qualidade: "auto" (o mais alto que a máquina aguenta),
+    /// "minimo", "medio", "alto", "ultra" ou "custom" (escolhas feitas à mão).
+    pub quality: String,
     pub whisper_model: String,
     pub voice: String,
     pub translator_model: Option<String>,
@@ -47,6 +50,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             output_dir: None,
+            quality: "auto".into(),
             whisper_model: "medium".into(),
             voice: "auto".into(),
             translator_model: None,

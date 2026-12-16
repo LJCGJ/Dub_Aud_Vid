@@ -69,9 +69,15 @@ struct VideoArgs {
     /// Implementação da transcrição: auto | native (whisper.cpp) | python (faster-whisper)
     #[arg(long, default_value = "auto")]
     transcriber: engines::Impl,
-    /// Modelo whisper: tiny, base, small, medium, large-v3 (nome ou caminho do ggml-*.bin)
-    #[arg(long, default_value = "medium")]
-    whisper_model: String,
+    /// Qualidade, como num jogo: auto (o nível mais alto que a máquina aguenta; padrão) |
+    /// minimo | medio | alto | ultra. Define o modelo do whisper e a separação de voz e
+    /// fundo; --whisper-model e --no-separate, se passados, valem mais que o nível
+    #[arg(long, default_value = "auto")]
+    quality: String,
+    /// Modelo whisper: tiny, base, small, medium, large-v3 (nome ou caminho do ggml-*.bin).
+    /// Sem isso, vale o do nível de qualidade
+    #[arg(long)]
+    whisper_model: Option<String>,
     /// Implementação da tradução: auto | native (CTranslate2) | python (marian/nllb via transformers)
     #[arg(long, default_value = "auto")]
     translator: engines::Impl,
@@ -183,7 +189,8 @@ fn apply_wizard(a: &mut VideoArgs, initial: Option<String>) -> Result<()> {
     a.source = Some(c.source);
     a.device = c.device;
     a.performance = c.performance;
-    a.whisper_model = c.whisper_model;
+    a.quality = c.quality.id().to_string();
+    a.whisper_model = Some(c.whisper_model);
     a.voice = Some(c.voice);
     a.content = c.content;
     if a.out.is_none() {
@@ -220,6 +227,19 @@ fn doctor() -> Result<()> {
         println!("  recomendado para esta máquina:");
         println!("    onde processar:        {} — {}", rec.device.value, rec.device.reason);
         println!("    uso do hardware:       {:?} — {}", rec.performance.value, rec.performance.reason);
+        println!("    qualidade:             {} — {}", rec.quality.value.label(), rec.quality.reason);
+        for l in &rec.quality_levels {
+            println!(
+                "      {:<7} whisper {:<20} {:<22} {}",
+                l.preset.label,
+                l.preset.whisper_model,
+                if l.preset.separate { "separa voz e fundo" } else { "sem separação" },
+                match &l.blocked {
+                    Some(why) => format!("✗ {why}"),
+                    None => "✔ esta máquina aguenta".into(),
+                }
+            );
+        }
         println!("    modelo do whisper:     {} — {}", rec.whisper_model.value, rec.whisper_model.reason);
         println!("    voz:                   {} — {}", rec.voice.value, rec.voice.reason);
     }
@@ -249,6 +269,31 @@ fn doctor() -> Result<()> {
 }
 
 fn video(a: VideoArgs) -> Result<()> {
+    // Nível de qualidade: "auto" é o mais alto que a máquina aguenta agora.
+    let mode = if a.cpu { dub_core::DeviceMode::Cpu } else { a.device };
+    let backend = dub_core::Backend::detect().with_performance(a.performance).with_mode(mode);
+    let (quality, why) = if a.quality.trim().eq_ignore_ascii_case("auto") {
+        let r = dub_runtime::recommend_quality(&backend);
+        (r.value, format!("automático: {}", r.reason))
+    } else {
+        let q: dub_runtime::Quality = a.quality.parse().map_err(anyhow::Error::msg)?;
+        let why = match q.fits(&backend) {
+            Ok(()) => "escolhido".to_string(),
+            Err(e) => format!("escolhido; atenção: este nível {e}, pode ficar lento ou faltar memória"),
+        };
+        (q, why)
+    };
+    if !a.mock {
+        eprintln!("▶ qualidade: {} ({why})", quality.label());
+    }
+    let mut choice = engines::EngineChoice { separate: !a.no_separate, ..Default::default() };
+    quality.apply(&mut choice, false, a.no_separate);
+    // O Mínimo usa um modelo só de inglês; outro idioma de origem pede o multilíngue.
+    if choice.whisper_model.ends_with(".en") && !(a.from.is_empty() || a.from.to_lowercase().starts_with("en")) {
+        choice.whisper_model = "small".into();
+    }
+    let whisper_model = a.whisper_model.clone().unwrap_or(choice.whisper_model);
+    let separate = choice.separate;
     let req = JobRequest {
         source: a.source.expect("fonte definida pelo assistente ou pela linha de comando"),
         output: a.out,
@@ -261,7 +306,7 @@ fn video(a: VideoArgs) -> Result<()> {
         device_mode: a.device,
         engines: engines::EngineChoice {
             transcriber_impl: a.transcriber,
-            whisper_model: a.whisper_model,
+            whisper_model,
             translator_impl: a.translator,
             translator_model: a.translator_model,
             tts: a.tts,
@@ -269,7 +314,7 @@ fn video(a: VideoArgs) -> Result<()> {
             voice: a.voice,
             voice_male: Some(a.voice_male),
             voice_female: Some(a.voice_female),
-            separate: !a.no_separate,
+            separate,
             separator_model: a.separator_model,
             diarize: !a.no_diarize,
             mock: a.mock,
