@@ -40,7 +40,12 @@ pub struct VideoInput {
     /// Quando existe, substitui a transcrição por áudio — para música e vídeos
     /// com legenda oficial é muito mais fiel do que o whisper.
     pub subtitles: Option<PathBuf>,
+    /// A origem é só áudio (uma música, um podcast): a dublagem sai como áudio.
+    pub audio_only: bool,
 }
+
+/// Extensões que o Dub grava quando a origem é só áudio.
+const AUDIO_EXTS: [&str; 6] = ["mp3", "m4a", "aac", "ogg", "flac", "wav"];
 
 impl VideoInput {
     /// Aceita caminho local ou URL. URLs são baixadas para `work_dir/source/`.
@@ -78,8 +83,9 @@ impl VideoInput {
         if info.audio_streams == 0 {
             return Err(DubError::Media("o vídeo não tem faixa de áudio".into()));
         }
-        info!(title, duration = info.duration, "vídeo aberto");
-        Ok(Self { ff, video, work_dir: work_dir.to_path_buf(), title, subtitles })
+        let audio_only = !info.has_video;
+        info!(title, duration = info.duration, so_audio = audio_only, "vídeo aberto");
+        Ok(Self { ff, video, work_dir: work_dir.to_path_buf(), title, subtitles, audio_only })
     }
 
     /// Usa uma legenda local (SRT/VTT no idioma original) no lugar da
@@ -121,6 +127,15 @@ impl VideoInput {
         if let Some(parent) = output.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        if self.audio_only {
+            // Sem imagem não há vídeo para montar: sai um arquivo de áudio. Se
+            // o nome pedido tem extensão de vídeo, troca por .mp3.
+            let ext = ext_of(output).to_lowercase();
+            let output = if AUDIO_EXTS.contains(&ext.as_str()) { output.to_path_buf() } else { output.with_extension("mp3") };
+            self.ff.export_audio(&out.mixed_wav, &output, &opts.lang_tag)?;
+            info!(output = %output.display(), "áudio dublado gerado");
+            return Ok(output);
+        }
         if opts.embed_subtitles {
             let tmp = self.work_dir.join(format!("remux_tmp.{}", ext_of(output)));
             self.ff.remux(&self.video, &out.mixed_wav, &tmp, opts.keep_original_audio, &opts.lang_tag)?;
@@ -140,7 +155,8 @@ impl VideoInput {
         } else {
             self.video.parent().map(Path::to_path_buf).unwrap_or_else(|| self.work_dir.clone())
         };
-        dir.join(format!("{}.dub.{}.mp4", sanitize(&self.title), target_lang))
+        let ext = if self.audio_only { "mp3" } else { "mp4" };
+        dir.join(format!("{}.dub.{}.{ext}", sanitize(&self.title), target_lang))
     }
 }
 

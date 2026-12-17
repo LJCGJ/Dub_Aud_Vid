@@ -250,11 +250,11 @@ pub fn run_video_job(req: &JobRequest, cancel: Arc<AtomicBool>, mut on_event: im
     }
     let opts =
         VideoOptions { keep_original_audio: req.keep_original_audio, embed_subtitles: req.embed_subtitles, ..Default::default() };
-    let final_path = input.finish(&output, &out_path, &opts).context("remux")?;
-
-    // 5. Projeto ----------------------------------------------------------
+    // 4b. Projeto --------------------------------------------------------
     // Guarda personagens, falas e trilhas para revisar e redublar depois sem
-    // refazer a separação, a transcrição e a identificação de falantes.
+    // refazer a separação, a transcrição e a identificação de falantes. Vai
+    // antes da montagem do arquivo final: se ela falhar, o trabalho feito
+    // até aqui não se perde e `dub project redub` termina de onde parou.
     let transcript_source: String = if input.subtitles.is_some() { "legenda".into() } else { "áudio".into() };
     let meta = ProjectMeta {
         format: project::FORMAT_VERSION,
@@ -268,14 +268,24 @@ pub fn run_video_job(req: &JobRequest, cancel: Arc<AtomicBool>, mut on_event: im
         background_path: None,
         separated: false,
         ducked: true,
-        output: Some(final_path.clone()),
+        output: Some(out_path.clone()),
         transcript_source: transcript_source.clone(),
         unrecognized: output.unrecognized.clone(),
     };
-    match save_project(&work_dir, meta, &output, built_synth_info(&voice_of), |s| voice_of.voice_for(s)) {
+    let saved = save_project(&work_dir, meta, &output, built_synth_info(&voice_of), |s| voice_of.voice_for(s));
+    match &saved {
         Ok(()) => on_event(JobEvent::Status { message: format!("projeto salvo em {}", work_dir.display()) }),
-        // O vídeo já está pronto: falhar em guardar o projeto não o invalida.
+        // Falhar em guardar o projeto não impede a dublagem de sair.
         Err(e) => on_event(JobEvent::Status { message: format!("aviso: projeto não foi salvo ({e:#})") }),
+    }
+
+    let final_path = input.finish(&output, &out_path, &opts).context("remux")?;
+    // O nome final pode diferir do pedido (origem só de áudio sai como áudio).
+    if saved.is_ok() && final_path != out_path {
+        if let Ok(mut p) = Project::load(&work_dir) {
+            p.meta.output = Some(final_path.clone());
+            let _ = p.save();
+        }
     }
 
     let result = JobResult {

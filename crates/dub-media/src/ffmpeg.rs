@@ -191,6 +191,29 @@ impl Ffmpeg {
         self.run(&refs)
     }
 
+    /// Grava a trilha dublada como arquivo de áudio, para quando a origem é
+    /// só áudio (uma música, um podcast). O formato sai da extensão: mp3, m4a,
+    /// ogg, flac ou wav. Leva o mesmo aviso de IA dos vídeos.
+    pub fn export_audio(&self, dubbed_audio: &Path, output: &Path, lang_tag: &str) -> Result<()> {
+        let ext = output.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let codec: &[&str] = match ext.as_str() {
+            "mp3" => &["-c:a", "libmp3lame", "-b:a", "192k", "-id3v2_version", "3"],
+            "m4a" | "aac" | "mp4" => &["-c:a", "aac", "-b:a", "192k"],
+            "ogg" | "oga" => &["-c:a", "libvorbis", "-q:a", "5"],
+            "flac" => &["-c:a", "flac"],
+            "wav" => &["-c:a", "pcm_s16le"],
+            other => {
+                return Err(DubError::Media(format!("formato de áudio não suportado: .{other} (use mp3, m4a, ogg, flac ou wav)")))
+            }
+        };
+        let (i, o) = (dubbed_audio.to_string_lossy().to_string(), output.to_string_lossy().to_string());
+        let (comment, lang) = (format!("comment={AI_NOTICE}"), format!("language={lang_tag}"));
+        let mut args: Vec<&str> = vec!["-y", "-i", &i, "-vn"];
+        args.extend_from_slice(codec);
+        args.extend_from_slice(&["-metadata", &comment, "-metadata", &lang, &o]);
+        self.run(&args)
+    }
+
     /// Embute o SRT como legenda (soft subtitle) num MP4/MKV já remuxado.
     pub fn add_subtitles(&self, video: &Path, srt: &Path, output: &Path, lang_tag: &str) -> Result<()> {
         let codec = if output.extension().map(|e| e == "mkv").unwrap_or(false) { "srt" } else { "mov_text" };
@@ -274,6 +297,27 @@ mod tests {
             assert!(tags.contains(&format!("TAG:comment={AI_NOTICE}")), "{}: {tags}", f.display());
             assert!(tags.contains(AI_TRACK_TITLE), "{}: {tags}", f.display());
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Origem só de áudio: a dublagem sai como áudio, com o aviso de IA.
+    #[test]
+    fn dubbed_audio_is_exported_with_the_ai_notice() {
+        let Ok(ff) = Ffmpeg::locate() else { return };
+        let dir = std::env::temp_dir().join(format!("dub-audio-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("dub.wav");
+        ff.run(&["-y", "-f", "lavfi", "-i", "sine=f=220:d=1", "-ac", "2", &wav.to_string_lossy()]).unwrap();
+        for ext in ["mp3", "m4a", "wav"] {
+            let out = dir.join(format!("musica.{ext}"));
+            ff.export_audio(&wav, &out, "por").unwrap();
+            let info = ff.probe(&out).unwrap();
+            assert!(!info.has_video && info.audio_streams == 1 && info.duration > 0.9, "{ext}: {info:?}");
+        }
+        let tags = Command::new(&ff.ffprobe).args(["-v", "error", "-show_format"]).arg(dir.join("musica.mp3")).output().unwrap();
+        assert!(String::from_utf8_lossy(&tags.stdout).contains(AI_NOTICE));
+        assert!(ff.export_audio(&wav, &dir.join("musica.xyz"), "por").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

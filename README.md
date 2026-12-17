@@ -315,6 +315,13 @@ decidida pelo 10º percentil do tom de todas as falas dele, não pela mediana:
 um homem contando uma história sobe a mediana para 150–170 Hz, em cima do
 corte, mas continua descendo abaixo de 130 Hz em parte do tempo.
 
+**Origem só de áudio.** `dub video` também aceita um arquivo de áudio (uma
+música, um podcast): `dub video musica.mp3 -o musica_pt.mp3`. Sem imagem, a
+dublagem sai como áudio no formato da extensão pedida (mp3, m4a, ogg, flac ou
+wav; mp3 se o nome pedido for de vídeo), e a legenda fica na pasta do projeto.
+A voz dublada é falada, não cantada: numa música, ela entra no ritmo dos
+versos sobre o instrumental.
+
 **Aviso de IA no arquivo.** Todo vídeo dublado sai com o aviso "Dublagem
 gerada por inteligência artificial" nos metadados (campos de comentário e
 descrição) e com a faixa de áudio nomeada "Dublado (voz gerada por IA)". Não é
