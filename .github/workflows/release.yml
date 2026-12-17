@@ -62,6 +62,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # A imagem do Windows deixou de trazer o `unzip` no bash; o 7-Zip
+      # continua lá. Este atalho cobre os usos dos passos seguintes:
+      # `unzip [-q] [-o] arquivo -d pasta` e `unzip -tq arquivo`.
+      - name: unzip (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          if command -v unzip >/dev/null 2>&1; then exit 0; fi
+          mkdir -p "$HOME/bin"
+          cat > "$HOME/bin/unzip" <<'SHIM'
+          #!/usr/bin/env bash
+          test_only=0; file=""; dest="."
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -d) dest="$2"; shift ;;
+              -*) case "$1" in *t*) test_only=1 ;; esac ;;
+              *) file="$1" ;;
+            esac
+            shift
+          done
+          if [ "$test_only" = 1 ]; then 7z t "$file" >/dev/null; else 7z x -y "$file" "-o$dest" >/dev/null; fi
+          SHIM
+          sed -i 's/^          //' "$HOME/bin/unzip"
+          chmod +x "$HOME/bin/unzip"
+          echo "$(cygpath -w "$HOME/bin")" >> "$GITHUB_PATH"
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
