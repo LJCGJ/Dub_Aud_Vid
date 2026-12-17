@@ -315,6 +315,14 @@ decidida pelo 10º percentil do tom de todas as falas dele, não pela mediana:
 um homem contando uma história sobe a mediana para 150–170 Hz, em cima do
 corte, mas continua descendo abaixo de 130 Hz em parte do tempo.
 
+**Aviso de IA no arquivo.** Todo vídeo dublado sai com o aviso "Dublagem
+gerada por inteligência artificial" nos metadados (campos de comentário e
+descrição) e com a faixa de áudio nomeada "Dublado (voz gerada por IA)". Não é
+uma marca-d'água: o aviso some se o vídeo for recodificado por outro programa
+ou enviado a um site que descarta metadados. Por isso, ao publicar, marque
+também a opção de conteúdo alterado ou sintético da plataforma. O Dub não
+clona a voz original: as vozes são sintéticas, escolhidas por gênero e tom.
+
 **Projeto: revisar e redublar só o que mudou.** Toda dublagem deixa, na pasta
 de trabalho (`dub_work/<título>` ou `--work-dir`), um projeto com três coisas
 separadas: os **personagens** (`characters.json`: nome e voz de cada um), as

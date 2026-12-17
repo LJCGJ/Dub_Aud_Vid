@@ -4,6 +4,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tracing::debug;
 
+/// Aviso gravado nos metadados de todo vídeo dublado. Não é uma marca-d'água:
+/// some se o vídeo for recodificado por outro programa ou enviado a um site
+/// que descarta metadados.
+pub const AI_NOTICE: &str =
+    "Dublagem gerada por inteligência artificial com o Dub (github.com/LJCGJ/Dub_Aud_Vid). As vozes são sintéticas.";
+/// Nome da faixa de áudio dublada.
+pub const AI_TRACK_TITLE: &str = "Dublado (voz gerada por IA)";
+
 /// Wrapper fino sobre os binários `ffmpeg` e `ffprobe`.
 #[derive(Debug, Clone)]
 pub struct Ffmpeg {
@@ -154,14 +162,26 @@ impl Ffmpeg {
             "-metadata:s:a:0".to_string(),
             format!("language={}", lang_tag),
             "-metadata:s:a:0".to_string(),
-            "title=Dublado".to_string(),
+            format!("title={AI_TRACK_TITLE}"),
+            // O MP4 não guarda `title` de faixa; o nome que os players
+            // mostram vem de `handler_name`. O MKV usa `title`.
+            "-metadata:s:a:0".to_string(),
+            format!("handler_name={AI_TRACK_TITLE}"),
             "-disposition:a:0".to_string(),
             "default".to_string(),
+            // Etiqueta de IA no arquivo: quem abrir as propriedades do vídeo
+            // (ou a lista de faixas de áudio) vê que a voz é sintética.
+            "-metadata".to_string(),
+            format!("comment={AI_NOTICE}"),
+            "-metadata".to_string(),
+            format!("description={AI_NOTICE}"),
         ]);
         if keep_original {
             args.extend([
                 "-metadata:s:a:1".to_string(),
                 "title=Original".to_string(),
+                "-metadata:s:a:1".to_string(),
+                "handler_name=Original".to_string(),
                 "-disposition:a:1".to_string(),
                 "0".to_string(),
             ]);
@@ -190,6 +210,12 @@ impl Ffmpeg {
             codec,
             "-metadata:s:s:0",
             &format!("language={lang_tag}"),
+            // O aviso de IA vem do vídeo de entrada; repetido aqui para não
+            // depender de o ffmpeg copiar os metadados globais.
+            "-metadata",
+            &format!("comment={AI_NOTICE}"),
+            "-metadata",
+            &format!("description={AI_NOTICE}"),
             &output.to_string_lossy(),
         ])
     }
@@ -224,6 +250,32 @@ pub fn atempo_chain(speed: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// O vídeo dublado sai com o aviso de IA nos metadados e no nome da
+    /// faixa, e o aviso continua lá depois de embutir a legenda.
+    #[test]
+    fn dubbed_video_carries_the_ai_notice() {
+        let Ok(ff) = Ffmpeg::locate() else { return };
+        let dir = std::env::temp_dir().join(format!("dub-ai-notice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (video, audio, srt) = (dir.join("in.mp4"), dir.join("dub.wav"), dir.join("dub.srt"));
+        let src = "color=c=black:s=64x64:d=1";
+        ff.run(&["-y", "-f", "lavfi", "-i", src, "-f", "lavfi", "-i", "sine=d=1", "-shortest", &video.to_string_lossy()])
+            .unwrap();
+        ff.run(&["-y", "-f", "lavfi", "-i", "sine=f=220:d=1", &audio.to_string_lossy()]).unwrap();
+        std::fs::write(&srt, "1\n00:00:00,000 --> 00:00:00,900\nOlá.\n").unwrap();
+        let (muxed, done) = (dir.join("muxed.mp4"), dir.join("done.mp4"));
+        ff.remux(&video, &audio, &muxed, true, "por").unwrap();
+        ff.add_subtitles(&muxed, &srt, &done, "por").unwrap();
+        for f in [&muxed, &done] {
+            let out = Command::new(&ff.ffprobe).args(["-v", "error", "-show_format", "-show_streams"]).arg(f).output().unwrap();
+            let tags = String::from_utf8_lossy(&out.stdout).to_string();
+            assert!(tags.contains(&format!("TAG:comment={AI_NOTICE}")), "{}: {tags}", f.display());
+            assert!(tags.contains(AI_TRACK_TITLE), "{}: {tags}", f.display());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn atempo_chain_splits() {

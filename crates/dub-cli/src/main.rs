@@ -401,6 +401,7 @@ fn video(a: VideoArgs) -> Result<()> {
         eprintln!("  falas: {} geradas, {} reaproveitadas do projeto", r.synthesized_segments, r.reused_segments);
     }
     eprintln!("  projeto: {} (revise com `dub project show \"{}\"`)", r.work_dir.display(), r.work_dir.display());
+    eprintln!("  aviso de IA: o vídeo leva nos metadados que a dublagem é sintética; ao publicar, marque também \"conteúdo alterado ou sintético\" na plataforma");
     if r.rushed_segments > 0 {
         eprintln!("  ⚠ {} segmentos acelerados acima de 1.25x (tradução longa)", r.rushed_segments);
     }

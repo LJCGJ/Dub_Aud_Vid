@@ -378,6 +378,7 @@ function showResult(r) {
   if (r.rushed_segments > 0) {
     notes.push(`${r.rushed_segments} fala(s) ficaram aceleradas acima de 1,25× porque a tradução é bem mais longa que o original. Se soar corrido, aumente a "aceleração máxima" em Configurações ou use uma voz mais lenta.`);
   }
+  notes.push('O vídeo leva nos metadados o aviso de que a dublagem foi gerada por IA. Ao publicar, marque também "conteúdo alterado ou sintético" na plataforma.');
   if ((r.unrecognized_speech || []).length > 0) {
     const at = r.unrecognized_speech.map(([a]) => `${Math.floor(a / 60)}:${String(Math.floor(a % 60)).padStart(2, "0")}`).join(", ");
     notes.push(`Há voz, mas quase nenhum texto foi reconhecido em ${at}: essa fala pode ter ficado sem dublagem.`);
