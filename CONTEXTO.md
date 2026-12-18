@@ -82,3 +82,15 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
 - 18/12/2026 — Leonardo liberou a escrita para todos e definiu o Claude como
   líder técnico. Codex e Gemini escrevem em branches próprias; nada entra no
   `main` sem o Claude compilar e testar.
+- 18/12/2026 — Rodada 1. O Codex revisou transcrição, projeto e níveis de
+  qualidade (17 achados). Acatados: o Claude corrigiu os de transcrição, cache
+  e CLI (palavra repetida na borda da segunda tentativa, fim de palavra do
+  lado errado da pausa, fala curta descartada, áudio sem voz indo ao whisper,
+  velocidade arredondada na assinatura, modelo só de inglês com outro idioma,
+  rótulo do nível personalizado); os de projeto foram para o Codex como
+  tarefa de escrita (020).
+- 18/12/2026 — Rodada 1, Gemini (uso por quem grava gameplay). Acatado como
+  prioridade: baixar os modelos do nível recomendado em vez do conjunto fixo;
+  tempo decorrido e estimativa na dublagem; ouvir a fala original e a dublada
+  na revisão; busca, filtro e juntar personagens; explicar no app o que muda
+  em cada nível; reorganizar o README para quem não programa.

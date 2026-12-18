@@ -271,7 +271,10 @@ fn doctor() -> Result<()> {
 fn video(a: VideoArgs) -> Result<()> {
     // Nível de qualidade: "auto" é o mais alto que a máquina aguenta agora.
     let mode = if a.cpu { dub_core::DeviceMode::Cpu } else { a.device };
-    let backend = dub_core::Backend::detect().with_performance(a.performance).with_mode(mode);
+    let backend = dub_core::Backend::detect()
+        .with_performance(a.performance)
+        .with_mode(mode)
+        .with_compiled_gpu(dub_runtime::doctor::whisper_gpu_compiled(), dub_runtime::doctor::tts_gpu_compiled());
     let (quality, why) = if a.quality.trim().eq_ignore_ascii_case("auto") {
         let r = dub_runtime::recommend_quality(&backend);
         (r.value, format!("automático: {}", r.reason))
@@ -283,17 +286,35 @@ fn video(a: VideoArgs) -> Result<()> {
         };
         (q, why)
     };
-    if !a.mock {
-        eprintln!("▶ qualidade: {} ({why})", quality.label());
-    }
     let mut choice = engines::EngineChoice { separate: !a.no_separate, ..Default::default() };
     quality.apply(&mut choice, false, a.no_separate);
-    // O Mínimo usa um modelo só de inglês; outro idioma de origem pede o multilíngue.
-    if choice.whisper_model.ends_with(".en") && !(a.from.is_empty() || a.from.to_lowercase().starts_with("en")) {
+    // O Mínimo usa um modelo só de inglês. Só vale quando a origem é
+    // declaradamente inglês; outro idioma, ou idioma a detectar, pede o multilíngue.
+    let english = a.from.trim().to_lowercase().starts_with("en");
+    if choice.whisper_model.ends_with(".en") && !english {
         choice.whisper_model = "small".into();
     }
+    let preset = quality.preset();
     let whisper_model = a.whisper_model.clone().unwrap_or(choice.whisper_model);
     let separate = choice.separate;
+    // O que roda de fato pode diferir do nível: o rótulo diz.
+    let mut custom: Vec<String> = Vec::new();
+    if whisper_model != preset.whisper_model {
+        custom.push(format!("transcrição {whisper_model}"));
+    }
+    if separate != preset.separate {
+        custom.push(if separate { "com separação".into() } else { "sem separação".into() });
+    }
+    if !a.mock {
+        if custom.is_empty() {
+            eprintln!("▶ qualidade: {} ({why})", quality.label());
+        } else {
+            eprintln!("▶ qualidade: {} personalizado — {} ({why})", quality.label(), custom.join(", "));
+        }
+        if whisper_model.ends_with(".en") && !english {
+            eprintln!("  atenção: o modelo {whisper_model} só entende inglês, e a origem não foi declarada como inglês (--from)");
+        }
+    }
     let req = JobRequest {
         source: a.source.expect("fonte definida pelo assistente ou pela linha de comando"),
         output: a.out,

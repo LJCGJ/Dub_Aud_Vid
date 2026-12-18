@@ -132,9 +132,14 @@ impl WhisperTranscriber {
         //    janela e pode pular uma janela inteira sem devolver nada: num
         //    teste com troca de voz, 32 s de fala viraram 3 palavras, e os
         //    mesmos 32 s decodificados sozinhos renderam 62.
-        let pieces = match SpeechMap::build(&full, 16_000) {
+        // Sem voz detectável não há o que transcrever. Entregar o silêncio ao
+        // whisper faria ele escrever texto que ninguém disse.
+        let pieces: Vec<(f64, f64)> = match SpeechMap::build(&full, 16_000) {
             Some(m) => m.pieces.iter().map(|p| (p.1, p.2)).collect(),
-            None => vec![(0.0, full.len() as f64 / 16_000.0)],
+            None => {
+                info!("nenhuma voz detectada no áudio: transcrição vazia");
+                Vec::new()
+            }
         };
         let chunks = plan_chunks(&full, &pieces);
         let total = chunks.len().max(1);
@@ -187,9 +192,12 @@ impl WhisperTranscriber {
                 }
                 if let Some((aw, ar)) = best {
                     w.retain(|x| !inside(x));
+                    let aw = drop_edge_repeats(&w, aw, ha, hb);
                     w.extend(aw);
                     w.sort_by(|x, y| x.start.partial_cmp(&y.start).unwrap());
-                    r.retain(|x| (x.start + x.end) / 2.0 < ha || (x.start + x.end) / 2.0 >= hb);
+                    // Dos segmentos crus sai só o que está inteiro dentro do
+                    // buraco: um que atravessa a borda tem texto de fora dele.
+                    r.retain(|x| x.start < ha - 0.2 || x.end > hb + 0.2);
                     r.extend(ar);
                     r.sort_by(|x, y| x.start.partial_cmp(&y.start).unwrap());
                     recovered += 1;
@@ -252,19 +260,24 @@ impl WhisperTranscriber {
         lang_hint: Option<&Lang>,
         on_progress: Option<Arc<dyn Fn(u8) + Send + Sync>>,
     ) -> Result<(Vec<Word>, Vec<RawSegment>)> {
-        let samples = chunk.samples(full);
-        // Abaixo de ~1 s o whisper.cpp recusa o áudio.
-        if samples.len() < 16_000 {
+        let mut samples = chunk.samples(full);
+        // Um estalo de menos de 0,4 s não é fala; não vale uma decodificação.
+        if samples.len() < MIN_CHUNK_SAMPLES {
             return Ok((Vec::new(), Vec::new()));
+        }
+        // Abaixo de ~1 s o whisper.cpp recusa o áudio: uma fala curta ("Sim!")
+        // é completada com silêncio em vez de ser descartada.
+        if samples.len() < 17_600 {
+            samples.resize(17_600, 0.0);
         }
         let (mut words, mut raw) = self.decode(&samples, lang_hint, on_progress)?;
         for w in &mut words {
             w.start = chunk.to_original(w.start);
-            w.end = chunk.to_original(w.end).max(w.start);
+            w.end = chunk.end_to_original(w.end).max(w.start);
         }
         for r in &mut raw {
             r.start = chunk.to_original(r.start);
-            r.end = chunk.to_original(r.end).max(r.start);
+            r.end = chunk.end_to_original(r.end).max(r.start);
         }
         Ok((words, raw))
     }
@@ -411,6 +424,8 @@ const MAX_CHUNK_SECS: f64 = 24.0;
 const SOFT_CHUNK_SECS: f64 = 14.0;
 /// Pausa que conta como fim de assunto para fechar um bloco.
 const CHUNK_PAUSE_SECS: f64 = 0.8;
+/// Áudio mínimo de um bloco para valer uma decodificação (0,4 s a 16 kHz).
+const MIN_CHUNK_SAMPLES: usize = 6_400;
 /// Abaixo disso, um trecho com voz tem texto de menos.
 const THIN_WORDS_PER_SEC: f64 = 0.8;
 /// Voz mínima para um trecho ralo valer uma segunda tentativa.
@@ -443,6 +458,20 @@ impl Chunk {
         let mut acc = 0.0;
         for (start, dur) in &self.pieces {
             if t < acc + dur {
+                return start + (t - acc).max(0.0);
+            }
+            acc += dur;
+        }
+        self.span().1
+    }
+
+    /// Como [`Self::to_original`], mas para o **fim** de uma palavra: o
+    /// instante exato em que um pedaço termina fica no fim dele, e não no
+    /// começo do seguinte, que está do outro lado de uma pausa.
+    fn end_to_original(&self, t: f64) -> f64 {
+        let mut acc = 0.0;
+        for (start, dur) in &self.pieces {
+            if t <= acc + dur {
                 return start + (t - acc).max(0.0);
             }
             acc += dur;
@@ -565,6 +594,31 @@ fn plan_chunks(full: &[f32], pieces: &[(f64, f64)]) -> Vec<Chunk> {
         chunks.push(Chunk { pieces: cur });
     }
     chunks
+}
+
+fn same_word(a: &Word, b: &Word) -> bool {
+    let norm = |w: &Word| w.text.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    !norm(a).is_empty() && norm(a) == norm(b)
+}
+
+/// Tira das pontas da segunda tentativa a palavra que já ficou do lado de
+/// fora: uma palavra que atravessa a borda do buraco tem o meio fora dele (e
+/// por isso foi mantida), mas a nova decodificação ouve o resto dela e a
+/// escreve de novo.
+fn drop_edge_repeats(kept: &[Word], mut retry: Vec<Word>, from: f64, to: f64) -> Vec<Word> {
+    let before = kept.iter().filter(|k| (k.start + k.end) / 2.0 < from).max_by(|a, b| a.end.partial_cmp(&b.end).unwrap());
+    if let (Some(k), Some(first)) = (before, retry.first()) {
+        if k.end > from && same_word(k, first) {
+            retry.remove(0);
+        }
+    }
+    let after = kept.iter().filter(|k| (k.start + k.end) / 2.0 >= to).min_by(|a, b| a.start.partial_cmp(&b.start).unwrap());
+    if let (Some(k), Some(last)) = (after, retry.last()) {
+        if k.start < to && same_word(k, last) {
+            retry.pop();
+        }
+    }
+    retry
 }
 
 /// Uma segunda tentativa só vale se parecer fala: não mais de 5 palavras por
@@ -942,6 +996,31 @@ mod tests {
         let alts = whole.alternatives(&vec![0.0f32; 16_000 * 30]);
         assert_eq!(alts[0], vec![Chunk { pieces: vec![(0.0, 23.0)] }]);
         assert_eq!(alts[1].len(), 2);
+    }
+
+    #[test]
+    fn a_word_across_the_edge_of_a_hole_is_not_written_twice() {
+        let w = |text: &str, a: f64, b: f64| Word { start: a, end: b, text: text.into(), seg: 0, p: 0.9, tokens: 1 };
+        // Buraco de 10 a 20 s. "história" vai de 9,5 a 10,3 (meio em 9,9:
+        // ficou de fora) e "depois" de 19,8 a 20,6 (meio em 20,2: também).
+        let kept = vec![w("uma", 9.0, 9.4), w("história", 9.5, 10.3), w("depois", 19.8, 20.6), w("disso", 20.7, 21.0)];
+        let retry = vec![w("História,", 10.0, 10.3), w("que", 11.0, 11.2), w("ninguém", 12.0, 12.5), w("depois", 19.8, 20.0)];
+        let out = drop_edge_repeats(&kept, retry, 10.0, 20.0);
+        assert_eq!(out.iter().map(|x| x.text.as_str()).collect::<Vec<_>>(), vec!["que", "ninguém"]);
+        // Palavra igual, mas que não encosta na borda: são duas falas, ficam as duas.
+        let kept = vec![w("não", 8.0, 8.3), w("não", 21.0, 21.3)];
+        let retry = vec![w("não", 10.5, 10.8), w("sei", 11.0, 11.2), w("não", 19.0, 19.3)];
+        assert_eq!(drop_edge_repeats(&kept, retry, 10.0, 20.0).len(), 3);
+    }
+
+    #[test]
+    fn a_word_ending_at_the_end_of_a_piece_stays_before_the_pause() {
+        let c = Chunk { pieces: vec![(10.0, 2.0), (15.0, 3.0)] };
+        // O fim exato do primeiro pedaço é 12,0 s, não 15,0 s.
+        assert!((c.end_to_original(2.0) - 12.0).abs() < 1e-9);
+        // Um começo nesse mesmo instante já é o do pedaço seguinte.
+        assert!((c.to_original(2.0) - 15.0).abs() < 1e-9);
+        assert!((c.end_to_original(2.5) - 15.5).abs() < 1e-9);
     }
 
     #[test]

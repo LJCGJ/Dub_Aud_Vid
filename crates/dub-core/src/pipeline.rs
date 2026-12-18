@@ -717,7 +717,10 @@ impl Pipeline {
                         };
                         // Primeira estimativa de velocidade: proporção de caracteres
                         // (barato e já evita um segundo passe de TTS na maioria dos casos).
+                        // Em centésimos: é esse valor que entra na assinatura do
+                        // áudio, então é ele, e não um vizinho, que vai à síntese.
                         let speed_hint = if pass_speed { estimate_speed(&seg.source_text, &text, &cfg_s.timing) } else { 1.0 };
+                        let speed_hint = (speed_hint * 100.0).round() / 100.0;
                         let p = synth_dir.join(format!("seg_{:05}.wav", seg.index));
                         // Assinatura do áudio: o que a engine diz que o determina
                         // (voz, modelo, revisão) mais texto, idioma e velocidade.
