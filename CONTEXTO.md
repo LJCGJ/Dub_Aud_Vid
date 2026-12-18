@@ -41,15 +41,18 @@ Workspace Cargo em `crates/`:
 
 ## Como a equipe roda
 
-O Claude grava uma tarefa por arquivo em `equipe/entrada/`. O `equipe.ps1`
-executa conforme o sufixo e grava a resposta em `equipe/respostas/`:
+O Claude, líder técnico, grava uma tarefa por arquivo em `equipe/entrada/`.
+O `equipe.ps1` executa conforme o sufixo e grava a resposta em
+`equipe/respostas/`:
 
-- `.codex.md`: Codex, somente leitura (revisão de código)
-- `.gemini.md`: Gemini, sem tela (segunda opinião de produto)
+- `.codex.md` e `.gemini.md`: leitura (revisão, opinião)
+- `.codex-escreve.md` e `.gemini-escreve.md`: escrita, numa branch local
+  `equipe/<nome>`; o resultado sai também como `<nome>.patch`
 - `.sync.md`: `git pull --ff-only`, para a pasta ter o que está no `main`
 
-O Claude lê as respostas, decide o que acatar e registra em "Decisões". O
-código é compilado e testado no ambiente do Claude e no CI, não nesta máquina.
+O executor nunca faz push. O Claude lê cada patch, aplica no ambiente dele,
+compila, roda os testes e só então publica no `main`; o que não passa volta
+como nova tarefa. As decisões ficam registradas em "Decisões".
 
 ## Estado atual (18/12/2026)
 
@@ -76,4 +79,6 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
 
 - 18/12/2026 — Leonardo pediu a equipe de IAs neste projeto, como no
   AutoClique: Claude lidera, Codex revisa código, Gemini opina sobre produto.
-  Os dois trabalham em somente leitura.
+- 18/12/2026 — Leonardo liberou a escrita para todos e definiu o Claude como
+  líder técnico. Codex e Gemini escrevem em branches próprias; nada entra no
+  `main` sem o Claude compilar e testar.
