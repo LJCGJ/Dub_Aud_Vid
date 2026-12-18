@@ -94,3 +94,9 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   tempo decorrido e estimativa na dublagem; ouvir a fala original e a dublada
   na revisão; busca, filtro e juntar personagens; explicar no app o que muda
   em cada nível; reorganizar o README para quem não programa.
+- 18/12/2026 — Rodada 2. O Codex escreveu a tarefa 020 (projeto robusto) e
+  o Gemini a 030 (README para quem usa; o conteúdo técnico foi para `docs/`).
+  As duas entraram no `main` depois de conferidas. O Gemini listou trechos
+  desatualizados da documentação (Kokoro marcado como Python, diagrama com
+  demucs e pyannote, conjunto padrão de modelos, menções a clonagem): ficam
+  com o Claude para corrigir.
