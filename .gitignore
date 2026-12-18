@@ -9,3 +9,5 @@ py/*.egg-info
 .DS_Store
 target/bundle-resources/
 models/
+# equipe de IAs: tarefas e respostas ficam só na máquina
+equipe/

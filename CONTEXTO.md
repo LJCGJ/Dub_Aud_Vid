@@ -1,0 +1,79 @@
+# Contexto do projeto Dub
+
+Fonte única de verdade para a equipe de IAs. Quem atualiza é o Claude.
+
+## O que é
+
+O Dub transcreve o áudio de um vídeo em inglês, traduz e dubla em português
+do Brasil, mantendo a música e os efeitos do original. Roda offline, em
+Windows, macOS e Linux, como CLI (`dub`) e como app de desktop (Tauri).
+Código aberto: github.com/LJCGJ/Dub_Aud_Vid. O `README.md` descreve cada
+recurso em detalhe e é a referência de comportamento.
+
+O objetivo do dono é dublar **gameplays de jogos sem dublagem em português**
+e publicá-los, com qualidade próxima à dublagem automática do YouTube.
+
+## Como está organizado
+
+Workspace Cargo em `crates/`:
+
+- `dub-core`: tipos (Segment, AudioBuffer), traits das engines, pipeline
+  (`prepare` ouve o vídeo; `finish` traduz, sintetiza, ajusta e mixa).
+- `dub-native`: whisper.cpp (transcrição por blocos de fala), Piper e Kokoro
+  (voz), CTranslate2 (tradução), MDX-Net (separa voz e fundo), WeSpeaker
+  (identifica falantes). Tudo via ONNX Runtime, menos whisper e tradução.
+- `dub-runtime`: monta as engines, roda o job, projeto de dublagem
+  (personagens, falas, cache de áudio), níveis de qualidade, recomendações.
+- `dub-media`: ffmpeg e yt-dlp. `dub-input-video`: entrada e saída de mídia.
+- `dub-cli`: comando `dub`. `app/`: app Tauri (Rust em `app/src`, tela em
+  `app/ui`). `dub-engines-py` e `py/`: engines opcionais em Python.
+
+## Restrições que não mudam
+
+- Offline e gratuito: nada de serviço pago ou nuvem como requisito.
+- Rust e C++ no núcleo. Python só como opção.
+- Tem que rodar sem placa de vídeo dedicada. GPU acelera, não é exigida.
+- **Sem clonagem de voz.** As vozes são sintéticas, escolhidas por gênero e
+  tom. Todo arquivo dublado leva o aviso de IA nos metadados.
+- Correção vale para os três sistemas. CI roda nos três a cada push.
+- Textos da CLI, do app, do README e dos comentários em português.
+- Só entra número medido. O que não foi medido é dito como não medido.
+
+## Como a equipe roda
+
+O Claude grava uma tarefa por arquivo em `equipe/entrada/`. O `equipe.ps1`
+executa conforme o sufixo e grava a resposta em `equipe/respostas/`:
+
+- `.codex.md`: Codex, somente leitura (revisão de código)
+- `.gemini.md`: Gemini, sem tela (segunda opinião de produto)
+- `.sync.md`: `git pull --ff-only`, para a pasta ter o que está no `main`
+
+O Claude lê as respostas, decide o que acatar e registra em "Decisões". O
+código é compilado e testado no ambiente do Claude e no CI, não nesta máquina.
+
+## Estado atual (18/12/2026)
+
+No `main`, aguardando a tag `v0.6.0`:
+
+- Uma voz por personagem, com decisão de incerteza do falante.
+- Projeto por vídeo e redublagem só das falas que mudaram.
+- Transcrição por blocos de fala, com nova tentativa onde falta texto.
+- Níveis de qualidade (Mínimo, Médio, Alto, Ultra) escolhidos pela máquina.
+- Aviso de IA nos metadados. Entrada só de áudio (música, podcast).
+
+Limites conhecidos:
+
+- A voz dublada não se parece com a original (vozes prontas; sem clonagem).
+- Só uma voz feminina em português.
+- A voz é falada, não cantada: em música ela entra no ritmo dos versos.
+- Nunca testado com três ou mais personagens, gritos ou sussurros.
+- O nível Ultra e as GPUs dedicadas nunca foram medidos.
+- A tela do app só foi conferida em navegador, não no app aberto.
+
+Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
+
+## Decisões
+
+- 18/12/2026 — Leonardo pediu a equipe de IAs neste projeto, como no
+  AutoClique: Claude lidera, Codex revisa código, Gemini opina sobre produto.
+  Os dois trabalham em somente leitura.
