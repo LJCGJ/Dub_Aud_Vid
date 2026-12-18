@@ -108,7 +108,7 @@ struct VideoArgs {
     /// Modelo de separação: Kim_Vocal_2 (padrão), UVR-MDX-NET-Inst_HQ_3, caminho .onnx ou "demucs" (Python)
     #[arg(long)]
     separator_model: Option<String>,
-    /// Desliga a identificação de falantes (pyannote)
+    /// Desliga a identificação de falantes
     #[arg(long)]
     no_diarize: bool,
     /// Não manter o áudio original como segunda faixa

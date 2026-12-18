@@ -100,3 +100,10 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   desatualizados da documentação (Kokoro marcado como Python, diagrama com
   demucs e pyannote, conjunto padrão de modelos, menções a clonagem): ficam
   com o Claude para corrigir.
+- 18/12/2026 — Rodada 3. CI: ações atualizadas para Node 24 e macOS fixo em
+  `macos-26` (o Windows já estava em `windows-2022`); `release.yml` e
+  `models.yml` receberam as mesmas versões e só serão exercitados na próxima
+  tag. Documentação desatualizada corrigida pelo Claude. Tarefas abertas:
+  040 (Codex: baixar os modelos do nível, tempo decorrido no app) e 041
+  (Gemini: textos dos níveis e do assistente). Decisão: o app não mostra
+  estimativa de tempo restante enquanto não houver base medida.

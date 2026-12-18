@@ -37,9 +37,9 @@ Extras opcionais:
 
 | Extra | Instala | Para quê |
 |---|---|---|
-| `separate` | demucs | separar voz do fundo (recomendado; GPU ajuda muito) |
-| `diarize` | pyannote.audio | identificar falantes — exige `HF_TOKEN` e aceitar os termos do modelo no Hugging Face |
-| `clone` | coqui-tts (XTTS v2) | clonar a voz do falante original (GPU recomendada; licença não comercial) |
+| `separate` | demucs | alternativa ao separador nativo (MDX-Net), que é o padrão e não precisa de Python |
+| `diarize` | pyannote.audio | alternativa à identificação de falantes nativa (WeSpeaker), que é o padrão — exige `HF_TOKEN` e aceitar os termos do modelo no Hugging Face |
+| `clone` | coqui-tts (XTTS v2) | engine experimental de clonagem; fora do produto (o Dub não clona vozes) e com licença não comercial |
 
 ## App de desktop
 
@@ -95,4 +95,7 @@ registre em `registry.py` e implemente os métodos do protocolo
 - [x] **Parte 3** — app Tauri (dublar, progresso, modelos, configurações, diagnóstico), instalador Windows/macOS/Linux com ffmpeg + yt-dlp + onnxruntime + espeak-ng-data embutidos
 - [x] **Parte 4** — separação voz/instrumental (MDX-Net), voz feminina (Kokoro) com ♂/♀ automático, recomendações por hardware
 - [x] **Parte 5** — modo música (canto original mantido, tradução na legenda), legenda do YouTube como fonte, ducking sidechain + loudness do original, quebra de trechos longos
-- [ ] **Depois** — voz por falante (exige diarização), separação (demucs.cpp) e diarização (sherpa-onnx) nativas, adaptador GameDub
+- [x] **Parte 6** — identificação de falantes nativa (WeSpeaker), uma voz por personagem com um ajuste só por personagem, e troca de voz só quando há certeza (confirmado / incerto / desconhecido)
+- [x] **Parte 7** — projeto de dublagem por vídeo (personagens, falas, cache de áudio) e redublagem só do que mudou, na CLI (`dub project`) e no app
+- [x] **Parte 8** — transcrição por blocos de fala com nova tentativa onde falta texto; níveis de qualidade (Mínimo a Ultra) escolhidos pela máquina; aviso de IA nos metadados; origem só de áudio
+- [ ] **Depois** — entrada por pasta de áudios extraídos de um jogo, ouvir a fala na revisão, mais vozes femininas em português, medições do nível Ultra e de placas dedicadas

@@ -93,10 +93,16 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           # Build estático do BtbN (GitHub): o apt dos runners às vezes leva 20+ min.
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o ff.tar.xz \
-            "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-linux64-gpl.tar.xz"
-          mkdir -p ff && tar -xJf ff.tar.xz -C ff
-          echo "$(dirname "$(find ff -name ffmpeg -type f | head -1)")" >> "$GITHUB_PATH"
+          # O BtbN recria a release "latest" todo dia e, nesse intervalo, o
+          # arquivo responde 404: tenta outro build estático e, por último, o apt.
+          fetch() { curl -fsSL --retry 3 --retry-all-errors --retry-delay 10 -o ff.tar.xz "$1" && tar -tJf ff.tar.xz >/dev/null; }
+          if fetch "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-linux64-gpl.tar.xz" \
+            || fetch "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz"; then
+            mkdir -p ff && tar -xJf ff.tar.xz -C ff
+            echo "$(dirname "$(find ff -name ffmpeg -type f | head -1)")" >> "$GITHUB_PATH"
+          else
+            sudo apt-get update -q && sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
 
       - name: ffmpeg (macOS)
         if: runner.os == 'macOS'

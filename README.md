@@ -78,7 +78,7 @@ dub                                                 # assistente: menus com as s
 dub models download                                 # whisper medium + voz pt_BR-faber + tradutor en→pt (~1,8 GB)
 dub video "https://www.youtube.com/watch?v=..."     # 100% nativo: whisper.cpp → CTranslate2 → Piper → remux
 dub video aula.mp4 --whisper-model large-v3-turbo-q5_0 --voice pt_BR-edresson-low
-dub video aula.mp4 --tts kokoro --voice pf_dora     # TTS via Python (opcional)
+dub video aula.mp4 --voice pf_dora                  # voz feminina (Kokoro, nativa)
 dub doctor
 ```
 
@@ -90,17 +90,17 @@ dub video <arquivo|url> [opções]
   --out <arquivo>          saída (padrão: <título>.dub.pt-BR.mp4)
   --from en --to pt-BR     idiomas
   --cpu                    força CPU
+  --quality auto           auto (o mais alto que a máquina aguenta) | minimo | medio | alto | ultra
   --transcriber auto       auto | native | python
-  --whisper-model medium   tiny | base | small | medium | large-v3 | caminho ggml-*.bin
+  --whisper-model <nome>   padrão: o do nível de qualidade. tiny | base | small | medium | large-v3 | caminho ggml-*.bin
   --translator auto        auto | native | python
   --translator-model <x>   nativo: pasta CT2 (padrão opus-mt-tc-big-en-pt-ct2-int8); python: marian | nllb
   --tts piper              piper | kokoro | xtts
   --tts-impl auto          auto | native | python (só piper)
-  --voice <nome|.onnx>     padrão: pt_BR-faber-medium
   --ffmpeg-stretch         atempo do ffmpeg em vez do WSOLA nativo
   --no-separate            desliga a separação voz/instrumental
   --separator-model NOME   Kim_Vocal_2 (padrão) | UVR-MDX-NET-Inst_HQ_3 | arquivo.onnx | demucs
-  --no-diarize             desliga pyannote
+  --no-diarize             desliga a identificação de falantes
   --no-original-track      não manter o áudio original
   --no-subtitles           não embutir SRT
   --background-gain 0.9    volume do fundo
@@ -108,7 +108,7 @@ dub video <arquivo|url> [opções]
   --content speech         speech (dubla tudo) | auto (mantém o canto) | music (só legenda na música)
   --subs legenda.srt       legenda SRT/VTT no idioma original, no lugar do whisper
   --no-online-subs         não buscar a legenda do próprio vídeo no YouTube
-  --voice auto             auto (♂/♀ por trecho) | pt_BR-faber-medium… (Piper) | pf_dora, pm_alex, pm_santa (Kokoro)
+  --voice auto             auto (uma voz por personagem, ♂/♀ pelo tom) | pt_BR-faber-medium… ou arquivo .onnx (Piper) | pf_dora, pm_alex, pm_santa (Kokoro)
   --voice-male / --voice-female   vozes usadas pelo modo auto (padrão: faber / pf_dora)
   --device auto            auto | cpu | gpu | split (onde cada etapa roda)
   --performance balanced   eco | balanced | max (quanto do hardware usar)

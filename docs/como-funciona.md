@@ -5,7 +5,7 @@ Detalhes técnicos sobre o pipeline, a arquitetura, os modelos, o uso de hardwar
 ## Pipeline
 
 ```
- vídeo ─► áudio 16k ─► [demucs] ─► voz ─► [whisper] ─► [pyannote] ─► segmentos
+ vídeo ─► áudio ─► [separação] ─► voz ─► [whisper] ─► [falantes] ─► segmentos
                           │                                            │
                         fundo                             tradução (CPU) ║ síntese (GPU)
                           │                                            │
@@ -17,8 +17,8 @@ Detalhes técnicos sobre o pipeline, a arquitetura, os modelos, o uso de hardwar
 - **Tradução e síntese rodam em paralelo**: a CPU traduz o lote N enquanto a
   GPU sintetiza o N-1. Sem GPU, tudo roda em CPU automaticamente.
 - **Time-fit**: português costuma ficar 15–30% mais longo que inglês. Cada fala
-  é acelerada só o necessário (máx. 1.35x por padrão, preservando o tom via
-  ffmpeg `atempo`), usando o silêncio seguinte como folga antes de acelerar.
+  é acelerada só o necessário (máx. 1.35x por padrão, preservando o tom com
+  o WSOLA nativo), usando o silêncio seguinte como folga antes de acelerar.
 - **Sobreposição de falas**: trechos onde dois falantes se cruzam têm a
   dublagem com volume reduzido para não brigar com a trilha.
 
@@ -27,26 +27,26 @@ Detalhes técnicos sobre o pipeline, a arquitetura, os modelos, o uso de hardwar
 | Crate | Linguagem | Papel |
 |---|---|---|
 | `dub-core` | Rust | Tipos, traits das engines, `Backend` (GPU/CPU), pipeline paralelo, time-fit |
-| `dub-media` | Rust | ffmpeg/ffprobe/yt-dlp: extração, atempo, remux |
+| `dub-media` | Rust | ffmpeg/ffprobe/yt-dlp: extração, remux, exportação só de áudio, aviso de IA nos metadados |
 | `dub-engines-py` | Rust | Sobe engines Python como processos e fala JSON-lines com elas |
 | `dub-input-video` | Rust | Adaptador vídeo/YouTube (`prepare` → pipeline → `finish`) |
-| `dub-native` | Rust + C++ | Engines nativas: WSOLA (C++ via `cxx`), whisper.cpp, CTranslate2, Piper via ONNX Runtime + espeak-ng |
+| `dub-native` | Rust + C++ | Engines nativas: WSOLA (C++ via `cxx`), whisper.cpp, CTranslate2 e, no ONNX Runtime, Piper (+ espeak-ng), Kokoro, MDX-Net (separação) e WeSpeaker (falantes) |
 | `dub-models` | Rust | Catálogo e download de modelos (`dub models`) |
-| `dub-runtime` | Rust | Compartilhado por CLI e app: resolução de engines (nativa → Python), execução do job com eventos, diagnóstico |
+| `dub-runtime` | Rust | Compartilhado por CLI e app: resolução de engines (nativa → Python), execução do job com eventos, níveis de qualidade, projeto de dublagem (personagens, falas, redublagem), diagnóstico |
 | `dub-cli` | Rust | Comando `dub` |
-| `app/` | Rust + HTML/JS | App de desktop (Tauri 2): dublar, progresso por etapa, modelos, configurações |
-| `py/dub_engines` | Python | Engines: faster-whisper, Marian/NLLB, Piper, Kokoro, XTTS, Demucs, pyannote |
+| `app/` | Rust + HTML/JS | App de desktop (Tauri 2): dublar, progresso por etapa, personagens e falas, modelos, configurações |
+| `py/dub_engines` | Python | Engines opcionais, fora do fluxo padrão: faster-whisper, Marian/NLLB, Piper, Kokoro, XTTS, Demucs, pyannote |
 | `native/timestretch` | C++ | Time-stretch WSOLA (preserva o tom), usado pelo `dub-native` |
 
 O core em Rust **não depende de Python** para compilar ou rodar. Toda engine
 fica atrás dos traits `Transcriber`, `Translator`, `Synthesizer`, `Separator` e
 `Diarizer`. A CLI resolve cada papel assim:
 
-| Papel | Nativa (Rust/C++) | Python (fallback) |
+| Papel | Nativa (Rust/C++), o padrão | Python (opcional) |
 |---|---|---|
 | Transcrição | whisper.cpp (modelo ggml) | faster-whisper |
 | Tradução | CTranslate2 (Marian int8) | Marian / NLLB (transformers) |
-| Síntese | Piper via ONNX Runtime | Piper / Kokoro / XTTS |
+| Síntese | Piper e Kokoro via ONNX Runtime | Piper / Kokoro / XTTS |
 | Separação voz/fundo | MDX-Net (UVR) via ONNX Runtime | Demucs |
 | Diarização | WeSpeaker (ONNX Runtime) + agrupamento | pyannote |
 | Time-stretch | WSOLA em C++ | ffmpeg `atempo` (`--ffmpeg-stretch`) |
@@ -82,8 +82,11 @@ do zip) e `~/.cache/dub` (`%LOCALAPPDATA%\dub` no Windows):
 ```
 models/
 ├── whisper/ggml-medium.bin                       # huggingface.co/ggerganov/whisper.cpp
-├── voices/pt_BR-faber-medium.onnx(.json)         # huggingface.co/rhasspy/piper-voices
-└── translate/opus-mt-tc-big-en-pt-ct2-int8/      # release models-v1 deste repositório
+├── voices/pt_BR-faber-medium.onnx(.json)         # vozes Piper (faber, cadu, jeff)
+├── kokoro/kokoro-v1.0.fp16.onnx, voices-v1.0.bin # vozes Kokoro (pf_dora, pm_alex, pm_santa)
+├── translate/opus-mt-tc-big-en-pt-ct2-int8/      # release models-v1 deste repositório
+├── separate/Kim_Vocal_2.onnx                     # separação voz/instrumental
+└── speaker/wespeaker_en_voxceleb_resnet34.onnx   # identificação de falantes
 ```
 
 Sobre a conversão de modelos de tradução (`models.yml`) e variáveis de ambiente, veja [desenvolvimento.md](desenvolvimento.md).
@@ -95,8 +98,8 @@ Sobre a conversão de modelos de tradução (`models.yml`) e variáveis de ambie
   `DUB_ESPEAK_DATA`, ou a do pacote Python `piper-tts` até a versão 1.8; as
   seguintes não trazem mais a pasta). O `dub doctor` mostra
   o que foi encontrado.
-- **Kokoro** (Python): `--tts kokoro --voice pf_dora` (fem.) / `pm_alex`, `pm_santa`.
-- **XTTS** (Python, clonagem): `--tts xtts`. Usa o próprio trecho do falante como referência.
+- **Kokoro** (nativo, no mesmo ONNX Runtime): `--voice pf_dora` (fem.) / `pm_alex`, `pm_santa`. Com `--voice auto` entra sozinho no elenco.
+- **XTTS** (engine Python opcional, `--tts xtts`): fora do fluxo padrão e de todos os níveis de qualidade. O Dub não clona vozes; além disso, a licença do modelo é não comercial.
 
 ## Arquivos intermediários
 
@@ -111,8 +114,10 @@ original — útil para ver se um erro nasceu no ouvido ou na tradução).
 o pipeline agrupa os trechos por falante (diarização, ou — sem ela — por faixa
 de tom), escolhe entre as vozes disponíveis a do mesmo gênero com o tom mais
 próximo (pf_dora ♀ ≈ 188 Hz; pm_alex ≈ 130, pm_santa ≈ 135, faber ≈ 188 ♂),
-e ainda ajusta cada trecho à voz original: desloca o tom até o f0 medido (até
-±4 semitons, com o WSOLA) e inclina o espectro na direção do brilho original.
+e ainda aproxima a voz da original com **um ajuste só por personagem**:
+desloca o tom até o f0 medido nas falas dele (até ±4 semitons, com o WSOLA) e
+inclina o espectro na direção do brilho original. O ajuste por fala foi
+abandonado porque fazia a mesma pessoa soar com dois tons.
 Não é clonagem — é uma aproximação, como a dublagem automática do YouTube.
 A mixagem preserva o estéreo do instrumental, com a dublagem no centro, e o
 início/fim de cada frase é alinhado ao instante em que a voz original soa.
@@ -120,9 +125,10 @@ início/fim de cada frase é alinhado ao instante em que a voz original soa.
 **Voz masculina ou feminina, automaticamente:** as quatro vozes
 pt-BR do Piper são masculinas; a voz feminina vem do **Kokoro** (82M, ONNX, no
 mesmo ONNX Runtime — `pf_dora`; também `pm_alex`/`pm_santa`). Com
-`--voice auto`, o pipeline estima o tom (f0, método YIN) de cada trecho na voz
-isolada — abaixo de 165 Hz masculino, acima feminino — e, com diarização, vota
-por falante para a voz não trocar no meio de uma fala. O modelo Kokoro
+`--voice auto`, o pipeline estima o tom (f0, método YIN) na voz isolada e
+decide por falante, para a voz não trocar no meio de uma fala (regra no
+parágrafo seguinte). Só sem identificação de falantes a decisão é por trecho:
+abaixo de 165 Hz masculino, acima feminino. O modelo Kokoro
 (197 MB) faz parte do conjunto padrão.
 
 **Gênero pelo piso do tom.** A voz masculina ou feminina de cada falante é
