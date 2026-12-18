@@ -104,7 +104,7 @@ impl VoicePack {
                 })?
             }
         };
-        let json = PathBuf::from(format!("{}.json", onnx.display()));
+        let json = config_path(&onnx);
         let cfg: VoiceConfig = serde_json::from_slice(&std::fs::read(&json).map_err(|e| DubError::EngineUnavailable {
             engine: "piper".into(),
             reason: format!("config {} ausente: {e}", json.display()),
@@ -122,6 +122,22 @@ impl VoicePack {
     pub fn lang_code(&self) -> Option<&str> {
         self.config.language.as_ref().and_then(|l| l.code.as_deref())
     }
+
+    fn fingerprint(&self, speaker_id: Option<i64>) -> String {
+        format!(
+            "piper|{}|{}|{}|spk{:?}|rev{PIPER_SYNTH_REVISION}",
+            self.name,
+            dub_core::paths::file_fingerprint(&self.onnx),
+            dub_core::paths::file_fingerprint(&config_path(&self.onnx)),
+            speaker_id
+        )
+    }
+}
+
+fn config_path(onnx: &Path) -> PathBuf {
+    let mut json = onnx.as_os_str().to_os_string();
+    json.push(".json");
+    PathBuf::from(json)
 }
 
 pub fn voice_dirs() -> Vec<PathBuf> {
@@ -346,16 +362,11 @@ impl Engine for PiperSynthesizer {
 
 /// Sobe quando uma mudança no código altera o áudio gerado pelo Piper: os
 /// áudios em cache de antes deixam de valer.
-const PIPER_SYNTH_REVISION: u32 = 1;
+const PIPER_SYNTH_REVISION: u32 = 2;
 
 impl Synthesizer for PiperSynthesizer {
     fn fingerprint(&self, _: &dub_core::Segment) -> Option<String> {
-        Some(format!(
-            "piper|{}|{}|spk{:?}|rev{PIPER_SYNTH_REVISION}",
-            self.pack.name,
-            dub_core::paths::file_fingerprint(&self.pack.onnx),
-            self.speaker_id
-        ))
+        Some(self.pack.fingerprint(self.speaker_id))
     }
 
     fn synthesize(&self, text: &str, lang: &Lang, _speaker_ref: Option<&Path>, speed: f32) -> Result<AudioBuffer> {
@@ -390,5 +401,33 @@ impl Synthesizer for PiperSynthesizer {
 
     fn supports_speed(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fingerprint_changes_when_voice_config_changes() {
+        // dub-native não tem a dependência tempfile; usa arquivos pequenos sem
+        // carregar ONNX Runtime ou um modelo de verdade.
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("dub-piper-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let onnx = dir.join("teste.onnx");
+        let json = config_path(&onnx);
+        std::fs::write(&onnx, "modelo").unwrap();
+        let config = r#"{"audio":{"sample_rate":22050},"espeak":{"voice":"pt-br"},"phoneme_id_map":{}}"#;
+        std::fs::write(&json, config).unwrap();
+        let pack = VoicePack::resolve(onnx.to_str().unwrap()).unwrap();
+        let before = pack.fingerprint(None);
+        std::fs::write(&json, config.replace("22050", "24000")).unwrap();
+        let changed = VoicePack::resolve(onnx.to_str().unwrap()).unwrap().fingerprint(None);
+        std::fs::remove_file(json).unwrap();
+        std::fs::remove_file(onnx).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        assert!(before.ends_with("|rev2"));
+        assert_ne!(before, changed);
     }
 }

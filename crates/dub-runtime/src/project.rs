@@ -125,11 +125,11 @@ fn read<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
     serde_json::from_str(&text).with_context(|| format!("interpretar {}", path.display()))
 }
 
-/// Grava com outro nome e renomeia: uma queda no meio não deixa o arquivo pela metade.
-fn write<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+/// Prepara o arquivo inteiro antes de substituir o JSON do projeto.
+fn write_tmp<T: Serialize>(path: &Path, value: &T) -> Result<PathBuf> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(value)?).with_context(|| format!("gravar {}", tmp.display()))?;
-    std::fs::rename(&tmp, path).with_context(|| format!("gravar {}", path.display()))
+    Ok(tmp)
 }
 
 impl Project {
@@ -145,9 +145,14 @@ impl Project {
                 dir.display()
             );
         }
-        let meta: ProjectMeta = read(&dir.join(PROJECT_FILE))?;
+        let mut meta: ProjectMeta = read(&dir.join(PROJECT_FILE))?;
         if meta.format > FORMAT_VERSION {
             bail!("projeto criado por uma versão mais nova do Dub (formato {}); atualize o Dub", meta.format);
+        }
+        if let Some(output) = &mut meta.output {
+            if output.is_relative() {
+                *output = std::path::absolute(dir)?.join(&*output);
+            }
         }
         let project = Self {
             dir: dir.to_path_buf(),
@@ -162,9 +167,19 @@ impl Project {
     pub fn save(&self) -> Result<()> {
         self.validate()?;
         std::fs::create_dir_all(&self.dir)?;
-        write(&self.dir.join(PROJECT_FILE), &self.meta)?;
-        write(&self.dir.join(CHARACTERS_FILE), &self.characters)?;
-        write(&self.dir.join(SEGMENTS_FILE), &self.lines)
+        let mut meta = self.meta.clone();
+        meta.output = meta.output.as_deref().map(|p| portable(&self.dir, &self.resolve(p)));
+        let files = [
+            (PROJECT_FILE, write_tmp(&self.dir.join(PROJECT_FILE), &meta)?),
+            (CHARACTERS_FILE, write_tmp(&self.dir.join(CHARACTERS_FILE), &self.characters)?),
+            (SEGMENTS_FILE, write_tmp(&self.dir.join(SEGMENTS_FILE), &self.lines)?),
+        ];
+        // Só substitui os arquivos definitivos depois de preparar os três.
+        for (name, tmp) in files {
+            let path = self.dir.join(name);
+            std::fs::rename(&tmp, &path).with_context(|| format!("gravar {}", path.display()))?;
+        }
+        Ok(())
     }
 
     /// Os arquivos podem ser editados à mão: confere o que a redublagem assume.
@@ -175,14 +190,28 @@ impl Project {
                 bail!("personagem repetido em {CHARACTERS_FILE}: {}", c.character_id);
             }
         }
+        let mut segment_ids = std::collections::HashSet::new();
+        let mut indices = std::collections::HashSet::new();
         for l in &self.lines {
+            if !segment_ids.insert(l.segment_id.as_str()) {
+                bail!("fala {} repetida em {SEGMENTS_FILE} (segment_id)", l.segment_id);
+            }
+            if !indices.insert(l.segment.index) {
+                bail!("a fala {} tem índice repetido ({})", l.segment_id, l.segment.index);
+            }
             if let Some(c) = &l.character_id {
                 if !seen.contains(c.as_str()) {
                     bail!("a fala {} aponta para o personagem {c}, que não existe em {CHARACTERS_FILE}", l.segment_id);
                 }
             }
-            if l.segment.end < l.segment.start {
-                bail!("a fala {} termina antes de começar", l.segment_id);
+            if l.segment.start < 0.0 || l.segment.end < 0.0 {
+                bail!("a fala {} tem tempo negativo", l.segment_id);
+            }
+            if l.segment.end <= l.segment.start {
+                bail!("a fala {} termina antes de começar ou no mesmo instante", l.segment_id);
+            }
+            if !l.segment.is_singing() && l.segment.target_text.as_deref().is_none_or(|t| t.trim().is_empty()) {
+                bail!("a fala {} está sem tradução (target_text); a redublagem não traduz", l.segment_id);
             }
         }
         Ok(())
@@ -413,10 +442,21 @@ impl Project {
 /// Guarda um caminho relativo à pasta do projeto quando ele está dentro dela:
 /// o projeto continua valendo se a pasta for movida (para outro disco, por exemplo).
 pub fn portable(dir: &Path, path: &Path) -> PathBuf {
-    let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    match abs(path).strip_prefix(abs(dir)) {
+    // A saída pode ainda não existir. Resolve a parte do caminho que já
+    // existe para usar a mesma base da pasta do projeto, inclusive no Windows.
+    let abs = |p: &Path| {
+        let p = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+        for ancestor in p.ancestors() {
+            if let Ok(resolved) = std::fs::canonicalize(ancestor) {
+                return if ancestor == p { resolved } else { resolved.join(p.strip_prefix(ancestor).unwrap()) };
+            }
+        }
+        p
+    };
+    let path = abs(path);
+    match path.strip_prefix(abs(dir)) {
         Ok(rel) => rel.to_path_buf(),
-        Err(_) => abs(path),
+        Err(_) => path,
     }
 }
 
@@ -547,5 +587,90 @@ mod tests {
         p.lines[0].character_id = Some("CHAR_999".into());
         assert!(p.save().is_err());
         assert!(Project::load(&dir.path().join("nada")).is_err());
+    }
+
+    #[test]
+    fn invalid_lines_are_rejected_on_save_and_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let check = |edit: fn(&mut Project), id: &str, reason: &str| {
+            let mut p = sample(dir.path());
+            p.save().unwrap();
+            edit(&mut p);
+            let err = p.save().unwrap_err().to_string();
+            assert!(err.contains(id) && err.contains(reason), "{err}");
+            std::fs::write(dir.path().join(SEGMENTS_FILE), serde_json::to_vec(&p.lines).unwrap()).unwrap();
+            let err = Project::load(dir.path()).unwrap_err().to_string();
+            assert!(err.contains(id) && err.contains(reason), "{err}");
+        };
+        check(|p| p.lines[1].segment_id = p.lines[0].segment_id.clone(), "SEG_0001", "segment_id");
+        check(|p| p.lines[1].segment.index = p.lines[0].segment.index, "SEG_0002", "índice repetido");
+        check(|p| p.lines[1].segment.start = -1.0, "SEG_0002", "tempo negativo");
+        check(|p| p.lines[1].segment.end = -1.0, "SEG_0002", "tempo negativo");
+        check(|p| p.lines[1].segment.end = 1.0, "SEG_0002", "termina antes");
+        check(|p| p.lines[1].segment.end = p.lines[1].segment.start, "SEG_0002", "mesmo instante");
+        check(|p| p.lines[1].segment.target_text = None, "SEG_0002", "target_text");
+        check(|p| p.lines[1].segment.target_text = Some(" ".into()), "SEG_0002", "target_text");
+
+        let mut p = sample(dir.path());
+        p.lines[1].segment.kind = dub_core::SegmentKind::Singing;
+        p.lines[1].segment.target_text = None;
+        p.lines[1].character_id = None;
+        p.save().unwrap();
+        assert!(Project::load(dir.path()).is_ok());
+    }
+
+    #[test]
+    fn failed_preparation_keeps_all_previous_json_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = sample(dir.path());
+        p.save().unwrap();
+        let files = [PROJECT_FILE, CHARACTERS_FILE, SEGMENTS_FILE];
+        let before = files.map(|name| std::fs::read(dir.path().join(name)).unwrap());
+        p.meta.title = "novo título".into();
+        p.rename("1", "Marcus").unwrap();
+        p.set_text("1", "nova tradução").unwrap();
+
+        let blocked = dir.path().join(SEGMENTS_FILE).with_extension("json.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(p.save().is_err());
+        assert_eq!(files.map(|name| std::fs::read(dir.path().join(name)).unwrap()), before);
+        // O carregamento lê os JSON definitivos, mesmo com temporários órfãos.
+        assert_eq!(Project::load(dir.path()).unwrap().meta.title, "t");
+        std::fs::remove_dir(blocked).unwrap();
+        p.save().unwrap();
+        let reopened = Project::load(dir.path()).unwrap();
+        assert_eq!(reopened.meta.title, "novo título");
+        assert_eq!(reopened.characters[0].name, "Marcus");
+        assert_eq!(reopened.lines[0].segment.target_text.as_deref(), Some("nova tradução"));
+        assert!(files.iter().all(|name| !dir.path().join(name).with_extension("json.tmp").exists()));
+    }
+
+    #[test]
+    fn output_inside_project_follows_the_moved_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("projeto");
+        std::fs::create_dir(&dir).unwrap();
+        let relative = PathBuf::from("saida").join("video.mp4");
+        let mut p = sample(&dir);
+        // O projeto é salvo antes de o vídeo de saída ser criado.
+        p.meta.output = Some(dir.join(&relative));
+        p.save().unwrap();
+        let stored: ProjectMeta = read(&dir.join(PROJECT_FILE)).unwrap();
+        assert_eq!(stored.output.as_ref(), Some(&relative));
+
+        let moved = root.path().join("movido");
+        std::fs::rename(&dir, &moved).unwrap();
+        let mut p = Project::load(&moved).unwrap();
+        assert_eq!(p.meta.output, Some(moved.join(&relative)));
+        p.save().unwrap();
+        let stored: ProjectMeta = read(&moved.join(PROJECT_FILE)).unwrap();
+        assert_eq!(stored.output, Some(relative));
+
+        let external = root.path().join("externo.mp4");
+        p.meta.output = Some(external.clone());
+        p.save().unwrap();
+        let stored: ProjectMeta = read(&moved.join(PROJECT_FILE)).unwrap();
+        assert_eq!(stored.output, Some(std::fs::canonicalize(root.path()).unwrap().join("externo.mp4")));
+        assert_eq!(Project::load(&moved).unwrap().meta.output, stored.output);
     }
 }

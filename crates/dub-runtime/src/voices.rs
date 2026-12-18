@@ -1,6 +1,8 @@
 //! Catálogo unificado de vozes (Piper + Kokoro) e o roteador que escolhe a voz
 //! pelo gênero estimado de cada trecho.
 
+use crate::project::Character;
+use anyhow::Context;
 use dub_core::engines::{Engine, EngineInfo, Synthesizer};
 use dub_core::{AudioBuffer, Gender, Lang, Result, Segment};
 use serde::{Deserialize, Serialize};
@@ -69,6 +71,39 @@ pub fn list() -> Vec<VoiceInfo> {
         });
     }
     out
+}
+
+/// As vozes fixadas no projeto entram no elenco mesmo quando não seriam
+/// escolhidas automaticamente (por exemplo, uma voz Piper de qualidade low).
+pub(crate) fn automatic_voice_names(male: &str, female: &str, catalog: &[VoiceInfo], characters: &[Character]) -> Vec<String> {
+    let mut wanted = vec![male.to_string(), female.to_string()];
+    for voice in catalog {
+        if voice.engine == "piper"
+            && voice.installed
+            && voice.name.starts_with("pt_BR")
+            && !voice.name.contains("-low")
+            && !wanted.contains(&voice.name)
+        {
+            wanted.push(voice.name.clone());
+        }
+    }
+    for voice in characters.iter().filter_map(|c| c.voice_id.as_ref()) {
+        if !wanted.contains(voice) {
+            wanted.push(voice.clone());
+        }
+    }
+    wanted
+}
+
+pub(crate) fn pin_project_voices(synth: &dyn Synthesizer, characters: &[Character]) -> anyhow::Result<()> {
+    for c in characters {
+        if let Some(voice) = &c.voice_id {
+            synth
+                .pin_voice(&c.character_id, voice)
+                .with_context(|| format!("personagem '{}' ({}): voz '{voice}' indisponível", c.name, c.character_id))?;
+        }
+    }
+    Ok(())
 }
 
 pub fn kokoro_installed() -> bool {
@@ -329,5 +364,49 @@ mod tests {
         // Terceiro homem: elenco masculino esgotado, reaproveita a mais próxima.
         let c = r.pick_index(Some("falante-4"), Some(Gender::Male), Some(112.0));
         assert_eq!(r.candidates[c].name, "grave");
+    }
+
+    #[test]
+    fn project_voices_are_included_and_pinned_even_outside_automatic_cast() {
+        let voice = |name: &str, installed: bool| VoiceInfo {
+            name: name.into(),
+            engine: "piper".into(),
+            gender: "masculina".into(),
+            description: String::new(),
+            installed,
+            download_mb: 0,
+        };
+        let catalog = [voice("pt_BR-edresson-low", true), voice("pt_BR-cadu-medium", true), voice("pt_BR-jeff-medium", false)];
+        let mut character = Character {
+            character_id: "CHAR_001".into(),
+            name: "Marcus".into(),
+            speaker_id: None,
+            voice_id: Some("pt_BR-edresson-low".into()),
+            gender: None,
+            f0_hz: None,
+        };
+        let ordinary = automatic_voice_names(DEFAULT_MALE_VOICE, DEFAULT_FEMALE_VOICE, &catalog, &[]);
+        assert!(!ordinary.iter().any(|v| v == "pt_BR-edresson-low"));
+        assert!(ordinary.iter().any(|v| v == "pt_BR-cadu-medium"));
+        let wanted = automatic_voice_names(DEFAULT_MALE_VOICE, DEFAULT_FEMALE_VOICE, &catalog, &[character.clone()]);
+        assert_eq!(wanted.iter().filter(|v| *v == "pt_BR-edresson-low").count(), 1);
+        assert!(!wanted.iter().any(|v| v == "pt_BR-jeff-medium"));
+
+        let mut r = router();
+        r.candidates.push(VoiceCandidate {
+            name: "pt_BR-edresson-low".into(),
+            gender: Gender::Male,
+            f0: 120.0,
+            backend: VoiceBackend::Own(Arc::new(Silent)),
+        });
+        pin_project_voices(&r, &[character.clone()]).unwrap();
+        assert_eq!(r.pick(Some("CHAR_001"), Some(Gender::Female), Some(200.0)).name, "pt_BR-edresson-low");
+
+        character.voice_id = Some("voz_ausente".into());
+        let wanted = automatic_voice_names(DEFAULT_MALE_VOICE, DEFAULT_FEMALE_VOICE, &catalog, &[character.clone()]);
+        assert!(wanted.iter().any(|v| v == "voz_ausente"));
+        let empty = VoiceRouter::new(Vec::new());
+        let err = pin_project_voices(&empty, &[character]).unwrap_err().to_string();
+        assert!(err.contains("Marcus") && err.contains("CHAR_001") && err.contains("voz_ausente"), "{err}");
     }
 }

@@ -88,6 +88,15 @@ pub struct Built {
 }
 
 pub fn build(choice: &EngineChoice, backend: &Backend, work_dir: &Path) -> Result<Built> {
+    build_with_project_voices(choice, backend, work_dir, &[])
+}
+
+pub(crate) fn build_with_project_voices(
+    choice: &EngineChoice,
+    backend: &Backend,
+    work_dir: &Path,
+    characters: &[crate::project::Character],
+) -> Result<Built> {
     let gpu = backend.device_for(Role::Synthesize);
     let transcribe_dev = backend.device_for(Role::Transcribe);
     let separate_dev = backend.device_for(Role::Separate);
@@ -107,16 +116,15 @@ pub fn build(choice: &EngineChoice, backend: &Backend, work_dir: &Path) -> Resul
     if choice.mock {
         let env = py(&mut py_env)?;
         let m = || PySpec::new("mock");
-        return Ok(Built {
-            engines: EngineSet {
-                transcriber: Arc::new(PyTranscriber::spawn(&env, m())?),
-                translator: Arc::new(PyTranslator::spawn(&env, m())?),
-                synthesizer: Arc::new(PySynthesizer::spawn(&env, m(), &work_dir.join("tts_tmp"))?),
-                separator: if choice.separate { Some(Arc::new(PySeparator::spawn(&env, m())?)) } else { None },
-                diarizer: if choice.diarize { Some(Arc::new(PyDiarizer::spawn(&env, m())?)) } else { None },
-            },
-            native_roles,
-        });
+        let engines = EngineSet {
+            transcriber: Arc::new(PyTranscriber::spawn(&env, m())?),
+            translator: Arc::new(PyTranslator::spawn(&env, m())?),
+            synthesizer: Arc::new(PySynthesizer::spawn(&env, m(), &work_dir.join("tts_tmp"))?),
+            separator: if choice.separate { Some(Arc::new(PySeparator::spawn(&env, m())?)) } else { None },
+            diarizer: if choice.diarize { Some(Arc::new(PyDiarizer::spawn(&env, m())?)) } else { None },
+        };
+        crate::voices::pin_project_voices(engines.synthesizer.as_ref(), characters)?;
+        return Ok(Built { engines, native_roles });
     }
 
     // --- Transcrição -------------------------------------------------------
@@ -198,14 +206,17 @@ pub fn build(choice: &EngineChoice, backend: &Backend, work_dir: &Path) -> Resul
         |voice: &str, py_env: &mut Option<PythonEnv>, native_roles: &mut Vec<&'static str>| -> Result<Arc<dyn Synthesizer>> {
             let mut c = choice.clone();
             c.voice = Some(voice.to_string());
-            if crate::voices::is_kokoro_voice(voice) && choice.tts != "kokoro-py" {
+            if characters.iter().any(|ch| ch.voice_id.as_deref() == Some(voice)) {
+                configure_project_piper(&mut c, voice);
+            }
+            if crate::voices::is_kokoro_voice(voice) && c.tts != "kokoro-py" {
                 return native_kokoro(voice, gpu, cpu_threads)
                     .context("síntese nativa (Kokoro/ONNX Runtime)")?
                     .ok_or_else(|| anyhow!("Kokoro nativo indisponível: compile com a feature 'native'"))
                     .inspect(|_| native_roles.push("synthesizer"));
             }
-            if choice.tts == "piper" || choice.tts == "auto" {
-                match choice.tts_impl {
+            if c.tts == "piper" || c.tts == "auto" {
+                match c.tts_impl {
                     Impl::Python => python_tts(&py(py_env)?, &c, gpu, work_dir),
                     Impl::Native => native_piper(&c, gpu, cpu_threads)
                         .context("síntese nativa (Piper/ONNX Runtime)")?
@@ -238,17 +249,7 @@ pub fn build(choice: &EngineChoice, backend: &Backend, work_dir: &Path) -> Resul
         let mut candidates: Vec<VoiceCandidate> = Vec::new();
         let mut kokoro_wanted: Vec<String> = Vec::new();
         // Elenco: as vozes pedidas e as outras vozes Piper pt_BR já instaladas.
-        let mut wanted: Vec<String> = vec![male_name.clone(), female_name.clone()];
-        for v in crate::voices::list() {
-            if v.engine == "piper"
-                && v.installed
-                && v.name.starts_with("pt_BR")
-                && !v.name.contains("-low")
-                && !wanted.contains(&v.name)
-            {
-                wanted.push(v.name);
-            }
-        }
+        let wanted = crate::voices::automatic_voice_names(&male_name, &female_name, &crate::voices::list(), characters);
         for name in wanted.iter().map(String::as_str) {
             if crate::voices::is_kokoro_voice(name) {
                 kokoro_wanted.push(name.to_string());
@@ -285,18 +286,43 @@ pub fn build(choice: &EngineChoice, backend: &Backend, work_dir: &Path) -> Resul
                         });
                     }
                 }
-                Err(e) => warn!(
-                    "Kokoro indisponível ({e}); sem voz feminina — todos os trechos com a masculina (rode `dub models download kokoro-v1.0`)"
-                ),
+                Err(e) => {
+                    warn!("Kokoro indisponível para o elenco ({e}); rode `dub models download kokoro-v1.0`");
+                    // Uma voz ausente no pacote não deve impedir a carga das
+                    // outras vozes já fixadas no projeto.
+                    for n in &kokoro_wanted {
+                        if characters.iter().any(|c| c.voice_id.as_ref() == Some(n)) {
+                            match native_kokoro(n, gpu, cpu_threads) {
+                                Ok(Some(s)) => {
+                                    native_roles.push("synthesizer");
+                                    candidates.push(VoiceCandidate {
+                                        name: n.clone(),
+                                        gender: gender_of(n),
+                                        f0: typical_f0(n),
+                                        backend: VoiceBackend::Own(s),
+                                    });
+                                }
+                                Ok(None) => {}
+                                Err(e) => warn!("voz '{n}' indisponível ({e})"),
+                            }
+                        }
+                    }
+                }
             }
         }
-        if candidates.is_empty() {
+        let router = Arc::new(crate::voices::VoiceRouter::new(candidates));
+        // Confere as vozes fixadas antes do erro de elenco vazio para poder
+        // informar o personagem e a voz que faltam na redublagem.
+        crate::voices::pin_project_voices(router.as_ref(), characters)?;
+        if router.candidates.is_empty() {
             return Err(anyhow!("nenhuma voz disponível para o modo automático"));
         }
         native_roles.dedup();
-        Arc::new(crate::voices::VoiceRouter::new(candidates))
+        router
     } else {
-        resolve_voice(&voice_name, &mut py_env, &mut native_roles)?
+        let synth = resolve_voice(&voice_name, &mut py_env, &mut native_roles)?;
+        crate::voices::pin_project_voices(synth.as_ref(), characters)?;
+        synth
     };
 
     // --- Opcionais: falha neles não derruba o trabalho, só avisa -----------
@@ -355,6 +381,23 @@ pub fn build(choice: &EngineChoice, backend: &Backend, work_dir: &Path) -> Resul
     };
 
     Ok(Built { engines: EngineSet { transcriber, translator, synthesizer, separator, diarizer }, native_roles })
+}
+
+/// Uma voz Piper fixada pode ter sido escolhida mesmo que a dublagem original
+/// tenha usado outra engine. O Piper em Python precisa do caminho do ONNX.
+fn configure_project_piper(choice: &mut EngineChoice, voice: &str) {
+    use dub_core::paths::{self, ModelKind};
+    let file = if voice.ends_with(".onnx") { voice.to_string() } else { format!("{voice}.onnx") };
+    let onnx =
+        if Path::new(voice).is_file() { Some(Path::new(voice).to_path_buf()) } else { paths::find(ModelKind::Voice, &file) };
+    if let Some(onnx) = onnx {
+        choice.tts = "piper".into();
+        choice.voice = Some(onnx.to_string_lossy().into_owned());
+    } else if dub_models::find(voice).is_some_and(|entry| entry.kind == ModelKind::Voice) {
+        // Se o pacote do catálogo foi removido, a tentativa de carregar Piper
+        // deve falhar, mesmo que a escolha original de engine fosse Kokoro.
+        choice.tts = "piper".into();
+    }
 }
 
 fn python_tts(env: &PythonEnv, choice: &EngineChoice, gpu: Device, work_dir: &Path) -> Result<Arc<dyn Synthesizer>> {
@@ -502,4 +545,20 @@ pub fn default_stretcher(prefer_ffmpeg: bool) -> Result<Arc<dyn dub_core::pipeli
     }
     let ff = dub_media::Ffmpeg::locate()?;
     Ok(Arc::new(dub_media::FfmpegStretcher::new(ff)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_piper_voice_uses_its_package_even_when_original_tts_was_kokoro() {
+        let dir = tempfile::tempdir().unwrap();
+        let onnx = dir.path().join("pt_BR-edresson-low.onnx");
+        std::fs::write(&onnx, "modelo").unwrap();
+        let mut choice = EngineChoice { tts: "kokoro".into(), ..Default::default() };
+        configure_project_piper(&mut choice, onnx.to_str().unwrap());
+        assert_eq!(choice.tts, "piper");
+        assert_eq!(choice.voice.as_deref(), onnx.to_str());
+    }
 }

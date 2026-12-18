@@ -272,7 +272,7 @@ pub fn run_video_job(req: &JobRequest, cancel: Arc<AtomicBool>, mut on_event: im
         transcript_source: transcript_source.clone(),
         unrecognized: output.unrecognized.clone(),
     };
-    let saved = save_project(&work_dir, meta, &output, built_synth_info(&voice_of), |s| voice_of.voice_for(s));
+    let saved = save_project(&work_dir, meta, &output, built_synth_info(&voice_of), |s| voice_of.voice_for(s), &mut on_event);
     match &saved {
         Ok(()) => on_event(JobEvent::Status { message: format!("projeto salvo em {}", work_dir.display()) }),
         // Falhar em guardar o projeto não impede a dublagem de sair.
@@ -382,24 +382,40 @@ fn save_project(
     output: &dub_core::pipeline::DubOutput,
     single_voice: String,
     voice_of: impl Fn(&Segment) -> Option<String>,
+    on_event: &mut impl FnMut(JobEvent),
 ) -> Result<()> {
     meta.separated = output.separated;
     meta.ducked = output.ducked;
     meta.voice_path = project::portable(work_dir, &output.voice_path);
     meta.background_path = output.background_wav.as_deref().map(|p| project::portable(work_dir, p));
-    let previous = Project::load(work_dir).ok();
-    let mut p =
-        Project::from_run(work_dir, meta, &output.project_segments, |s| voice_of(s).or_else(|| Some(single_voice.clone())));
-    // Dublar de novo o mesmo vídeo refaz a identificação; os nomes dados aos
-    // personagens seguem para quem veio do mesmo grupo acústico.
-    if let Some(old) = previous {
-        for c in &mut p.characters {
-            if let Some(o) = old.characters.iter().find(|o| o.speaker_id.is_some() && o.speaker_id == c.speaker_id) {
-                c.name = o.name.clone();
-            }
-        }
+    let p = Project::from_run(work_dir, meta, &output.project_segments, |s| voice_of(s).or_else(|| Some(single_voice.clone())));
+    // A nova identificação de falantes não conserva a identidade dos personagens.
+    // Guarda a revisão anterior, inclusive quando os JSON foram editados à mão.
+    if Project::exists(work_dir) {
+        let backup = backup_project(work_dir)?;
+        on_event(JobEvent::Status { message: format!("projeto anterior guardado em {}", backup.display()) });
     }
     p.save()
+}
+
+fn backup_project(work_dir: &std::path::Path) -> Result<PathBuf> {
+    let root = work_dir.join("backup");
+    std::fs::create_dir_all(&root).with_context(|| format!("criar {}", root.display()))?;
+    let mut timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+    let backup = loop {
+        let dir = root.join(timestamp.to_string());
+        match std::fs::create_dir(&dir) {
+            Ok(()) => break dir,
+            // Duas dublagens no mesmo segundo também precisam de cópias distintas.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => timestamp += 1,
+            Err(e) => return Err(e).with_context(|| format!("criar {}", dir.display())),
+        }
+    };
+    for name in [project::PROJECT_FILE, project::CHARACTERS_FILE, project::SEGMENTS_FILE] {
+        std::fs::copy(work_dir.join(name), backup.join(name))
+            .with_context(|| format!("guardar {name} em {}", backup.display()))?;
+    }
+    Ok(backup)
 }
 
 /// Opções de uma redublagem.
@@ -448,11 +464,8 @@ pub fn run_redub(req: &RedubRequest, cancel: Arc<AtomicBool>, mut on_event: impl
     // de personagens que diz quem fala com qual.
     on_event(JobEvent::Status { message: "carregando vozes".into() });
     let choice = EngineChoice { synth_only: true, voice: Some(crate::voices::AUTO_VOICE.into()), ..orig.engines.clone() };
-    let built = engines::build(&choice, &backend, &project.dir)?;
+    let built = engines::build_with_project_voices(&choice, &backend, &project.dir, &project.characters)?;
     let synth = built.engines.synthesizer.clone();
-    for (character, voice) in project.pins() {
-        synth.pin_voice(&character, &voice).with_context(|| format!("voz do personagem {character}"))?;
-    }
     check_cancel(&cancel)?;
 
     let job = DubJob {
@@ -545,4 +558,83 @@ fn check_cancel(cancel: &AtomicBool) -> Result<()> {
 pub fn sanitize(s: &str) -> String {
     let c: String = s.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     c.chars().take(60).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_dubbing_backs_up_the_review_and_starts_a_new_cast() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path();
+        let meta = ProjectMeta {
+            format: project::FORMAT_VERSION,
+            dub_version: "teste".into(),
+            title: "teste".into(),
+            request: JobRequest::default(),
+            video: "video.mp4".into(),
+            audio: "audio.wav".into(),
+            audio_hq: None,
+            voice_path: "voz.wav".into(),
+            background_path: None,
+            separated: false,
+            ducked: true,
+            output: Some(work.join("saida.mp4")),
+            transcript_source: "áudio".into(),
+            unrecognized: Vec::new(),
+        };
+        let mut segment = Segment::new(0, 0.0, 1.0, "source");
+        segment.speaker = Some(dub_core::Speaker("falante-1".into()));
+        segment.target_text = Some("tradução".into());
+        let output = dub_core::pipeline::DubOutput {
+            mixed_wav: work.join("mix.wav"),
+            voice_wav: work.join("dublada.wav"),
+            background_wav: None,
+            segments: vec![segment.clone()],
+            srt: work.join("saida.srt"),
+            srt_source: work.join("source.srt"),
+            project_segments: vec![segment],
+            voice_path: work.join("voz.wav"),
+            separated: false,
+            ducked: true,
+            unrecognized: Vec::new(),
+            synthesized: 1,
+            reused: 0,
+        };
+        let mut events = Vec::new();
+        let mut save = || save_project(work, meta.clone(), &output, "voz_a".into(), |_| None, &mut |e| events.push(e));
+        save().unwrap();
+        assert!(!work.join("backup").exists());
+
+        let mut old = Project::load(work).unwrap();
+        old.rename("1", "Marcus").unwrap();
+        old.set_text("1", "tradução revisada").unwrap();
+        old.set_voice("1", "voz_b", &[]).unwrap();
+        old.confirm("1").unwrap();
+        old.save().unwrap();
+        let files = [project::PROJECT_FILE, project::CHARACTERS_FILE, project::SEGMENTS_FILE];
+        let before = files.map(|name| std::fs::read(work.join(name)).unwrap());
+
+        // Se a cópia não puder ser feita, os JSON anteriores ficam intactos.
+        std::fs::write(work.join("backup"), "bloqueado").unwrap();
+        assert!(save().is_err());
+        assert_eq!(files.map(|name| std::fs::read(work.join(name)).unwrap()), before);
+        std::fs::remove_file(work.join("backup")).unwrap();
+
+        save().unwrap();
+        let backup = std::fs::read_dir(work.join("backup")).unwrap().next().unwrap().unwrap().path();
+        assert!(backup.file_name().unwrap().to_str().unwrap().parse::<u64>().is_ok());
+        assert_eq!(files.map(|name| std::fs::read(backup.join(name)).unwrap()), before);
+        let new = Project::load(work).unwrap();
+        assert_eq!(new.characters[0].name, "Personagem 1");
+        assert_eq!(new.characters[0].voice_id.as_deref(), Some("voz_a"));
+        assert_eq!(new.lines[0].segment.target_text.as_deref(), Some("tradução"));
+        assert!(!new.lines[0].reviewed);
+
+        save().unwrap();
+        assert_eq!(std::fs::read_dir(work.join("backup")).unwrap().count(), 2);
+        assert_eq!(files.map(|name| std::fs::read(backup.join(name)).unwrap()), before);
+        assert!(events.iter().any(|e| matches!(e, JobEvent::Status { message } if message.contains(&*backup.to_string_lossy()))));
+    }
 }
