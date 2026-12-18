@@ -129,7 +129,7 @@ mesmo ONNX Runtime — `pf_dora`; também `pm_alex`/`pm_santa`). Com
 decide por falante, para a voz não trocar no meio de uma fala (regra no
 parágrafo seguinte). Só sem identificação de falantes a decisão é por trecho:
 abaixo de 165 Hz masculino, acima feminino. O modelo Kokoro
-(197 MB) faz parte do conjunto padrão.
+(197 MB) é baixado junto com os modelos de qualquer nível.
 
 **Gênero pelo piso do tom.** A voz masculina ou feminina de cada falante é
 decidida pelo 10º percentil do tom de todas as falas dele, não pela mediana:
@@ -169,7 +169,7 @@ Ultimate Vocal Remover, em ONNX, no mesmo ONNX Runtime do Piper — CPU ou GPU)
 isola a voz original; a dublagem entra por cima do **instrumental**, então
 música, efeitos e ambiente ficam intactos — é o que permite dublar músicas e
 jogos. O whisper também ouve a voz isolada, o que melhora a transcrição com
-música alta. O modelo faz parte do conjunto padrão (`dub models download`,
+música alta. O modelo vem com os níveis Médio, Alto e Ultra (`dub models download`,
 64 MB); `--separator-model` troca o modelo (`UVR-MDX-NET-Inst_HQ_3`, um
 `.onnx` próprio, ou `demucs` para a engine Python). Sem modelo instalado ou
 com `--no-separate`, o original inteiro entra como fundo e é abaixado só

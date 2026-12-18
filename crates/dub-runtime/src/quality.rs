@@ -61,19 +61,23 @@ impl Quality {
 
     pub fn preset(self) -> QualityPreset {
         let (whisper_model, separate, summary, ram, threads, vram) = match self {
-            Quality::Minimum => (
-                "base.en",
-                false,
-                "transcrição simples e sem separar voz do fundo: a música original fica abaixada sob a dublagem",
-                2.0,
-                2,
-                None,
-            ),
-            Quality::Medium => ("small", true, "boa transcrição e voz separada do fundo", 3.5, 2, None),
-            Quality::High => ("medium", true, "transcrição mais precisa, com voz separada do fundo", 5.0, 6, None),
-            Quality::Ultra => {
-                ("large-v3-turbo-q5_0", true, "a melhor transcrição disponível, com transcrição e voz na GPU", 5.0, 4, Some(4.0))
+            Quality::Minimum => {
+                ("base.en", false, "abaixa música e efeitos na fala, sem tirar a voz; leva até 1,3x a duração", 2.0, 2, None)
             }
+            Quality::Medium => {
+                ("small", true, "tira a voz original e mantém música e efeitos; leva até 4x a duração", 3.5, 2, None)
+            }
+            Quality::High => {
+                ("medium", true, "entende melhor falas difíceis, mantendo o fundo; leva até 7x a duração", 5.0, 6, None)
+            }
+            Quality::Ultra => (
+                "large-v3-turbo-q5_0",
+                true,
+                "o melhor entendimento das falas; precisa de placa de vídeo dedicada",
+                5.0,
+                4,
+                Some(4.0),
+            ),
         };
         QualityPreset {
             quality: self,
@@ -94,19 +98,19 @@ impl Quality {
             let dedicated = b.gpu_device().is_some() && !b.gpu_integrated;
             let vram = b.gpu_vram_mb.map(|m| m as f64 / 1024.0).unwrap_or(0.0);
             if !dedicated {
-                return Err(format!("pede GPU dedicada com {need:.0} GB"));
+                return Err(format!("precisa de placa de vídeo dedicada com {need:.0} GB"));
             }
             if vram < need {
-                return Err(format!("pede {need:.0} GB de memória de vídeo; a GPU tem {vram:.0} GB"));
+                return Err(format!("precisa de {need:.0} GB de memória de vídeo; a placa tem {vram:.0} GB"));
             }
         }
         if b.cpu_threads < p.min_threads {
-            return Err(format!("pede {} núcleos; a máquina tem {}", p.min_threads, b.cpu_threads));
+            return Err(format!("precisa de {} núcleos; há {}", p.min_threads, b.cpu_threads));
         }
         // RAM desconhecida não reprova: o ajuste de modelo à RAM ainda protege.
         if let Some(free) = b.ram_free_mb.map(|m| m as f64 / 1024.0) {
             if free < p.min_free_ram_gb {
-                return Err(format!("pede {:.1} GB de RAM livre; há {free:.1} GB", p.min_free_ram_gb));
+                return Err(format!("precisa de {:.1} GB de memória livre; há {free:.1} GB", p.min_free_ram_gb));
             }
         }
         Ok(())
@@ -173,10 +177,10 @@ mod tests {
         let r = recommend_quality(&cpu(2, 6_500));
         assert_eq!(r.value, Quality::Medium);
         assert!(r.reason.contains("Alto") && r.reason.contains("núcleos"), "{}", r.reason);
-        // Oito núcleos, sem GPU dedicada: Alto, e o motivo diz o que falta para o Ultra.
+        // Oito núcleos, sem placa de vídeo dedicada: Alto, e o motivo diz o que falta para o Ultra.
         let r = recommend_quality(&cpu(8, 8_000));
         assert_eq!(r.value, Quality::High);
-        assert!(r.reason.contains("GPU dedicada"), "{}", r.reason);
+        assert!(r.reason.contains("placa de vídeo dedicada"), "{}", r.reason);
     }
 
     #[test]
@@ -204,5 +208,35 @@ mod tests {
         assert_eq!((c.whisper_model.as_str(), c.separate), ("medium", false));
         assert_eq!("Médio".parse::<Quality>().unwrap(), Quality::Medium);
         assert!("epico".parse::<Quality>().is_err());
+    }
+
+    #[test]
+    fn summaries_and_block_reasons_stay_plain_and_short() {
+        let forbidden = ["transcrição", "separação", "preset", "gpu", "vram", "threads", "pipeline"];
+        for q in Quality::ALL {
+            let s = q.preset().summary;
+            assert!(s.chars().count() <= 80, "{:?} ({} chars): {s}", q, s.chars().count());
+            let lower = s.to_lowercase();
+            for word in forbidden {
+                assert!(!lower.contains(word), "{:?} contém '{word}': {s}", q);
+            }
+        }
+        let mut low_vram = cpu(8, 12_000);
+        low_vram.available.push(Device::Vulkan);
+        low_vram.gpu_kind = GpuKind::Nvidia;
+        low_vram.gpu_integrated = false;
+        low_vram.gpu_vram_mb = Some(2_000);
+        let reasons = [
+            Quality::Ultra.fits(&cpu(8, 12_000)).unwrap_err(),
+            Quality::Ultra.fits(&low_vram).unwrap_err(),
+            Quality::High.fits(&cpu(2, 12_000)).unwrap_err(),
+            Quality::Medium.fits(&cpu(8, 2_000)).unwrap_err(),
+        ];
+        for r in reasons {
+            let lower = r.to_lowercase();
+            for word in forbidden {
+                assert!(!lower.contains(word), "motivo contém '{word}': {r}");
+            }
+        }
     }
 }

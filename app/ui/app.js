@@ -159,6 +159,7 @@ function fillQuality() {
 function applyQuality() {
   const hint = $("#quality-hint");
   const level = settings.quality === "custom" ? null : resolvedQuality();
+  refreshLevelModels();
   if (!level) {
     hint.textContent = settings.quality === "custom" ? "Usando o modelo de transcrição e a separação escolhidos à mão." : "";
     return;
@@ -263,6 +264,7 @@ $("#start").addEventListener("click", async () => {
   $("#error-card").classList.add("hidden");
   $("#progress-card").classList.remove("hidden");
   $("#job-title").textContent = source.startsWith("http") ? "Baixando vídeo…" : fileName(source);
+  startJobTimer();
   try {
     await invoke("start_dub", {
       args: { source, voice: settings.voice, whisper_model: settings.whisper_model, output_dir: settings.output_dir || null },
@@ -280,6 +282,7 @@ $("#reveal-video").addEventListener("click", () => lastResult && invoke("reveal_
 $("#open-srt").addEventListener("click", () => lastResult && invoke("open_path", { path: lastResult.srt }));
 
 function backToForm() {
+  stopJobTimer();
   $("#project-card").classList.add("hidden");
   $("#progress-card").classList.add("hidden");
   $("#result-card").classList.add("hidden");
@@ -288,6 +291,9 @@ function backToForm() {
 }
 
 function resetProgress() {
+  stageStarts.clear();
+  stageEnds.clear();
+  $("#cancel").classList.remove("hidden");
   $$("#stages li").forEach((li) => {
     li.className = "";
     li.querySelector(".pct").textContent = "";
@@ -298,6 +304,46 @@ function resetProgress() {
   $("#stages li[data-stage=diarize]").classList.toggle("skipped", !settings.diarize);
   $("#engine-list").innerHTML = "";
   $("#job-status").textContent = "iniciando";
+}
+
+let jobTimer = null;
+let jobStarted = 0;
+const stageStarts = new Map();
+const stageEnds = new Map();
+
+function formatElapsed(ms) {
+  const seconds = Math.floor(ms / 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  const h = Math.floor(seconds / 3600);
+  const mmss = `${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+  return h ? `${h}:${mmss}` : mmss;
+}
+
+function updateJobElapsed() {
+  $("#job-elapsed").textContent = `Decorrido: ${formatElapsed(performance.now() - jobStarted)}`;
+}
+
+function startJobTimer() {
+  stopJobTimer();
+  jobStarted = performance.now();
+  updateJobElapsed();
+  jobTimer = setInterval(updateJobElapsed, 1000);
+}
+
+function stopJobTimer() {
+  if (jobTimer === null) return;
+  clearInterval(jobTimer);
+  jobTimer = null;
+  updateJobElapsed();
+}
+
+function finishStage(stage, now) {
+  if (!stageStarts.has(stage) || stageEnds.has(stage)) return;
+  stageEnds.set(stage, now);
+  const li = $(`#stages li[data-stage=${stage}]`);
+  if (li.classList.contains("skipped")) return;
+  li.className = "done";
+  li.querySelector(".pct").textContent = formatElapsed(now - stageStarts.get(stage));
 }
 
 function roleLabel(r) {
@@ -336,18 +382,27 @@ listen("job-event", (ev) => {
       if (p.stage === "done") break;
       const li = $(`#stages li[data-stage=${p.stage}]`);
       if (!li) break;
-      // etapas anteriores ficam concluídas
-      const idx = STAGE_ORDER.indexOf(p.stage);
-      STAGE_ORDER.slice(0, idx).forEach((s) => {
-        const prev = $(`#stages li[data-stage=${s}]`);
-        if (prev && !prev.classList.contains("skipped")) prev.className = "done";
-      });
+      const now = performance.now();
+      // Tradução e síntese rodam em paralelo. A síntese recebe o primeiro
+      // bloco após o primeiro progresso da tradução; ambas terminam por conta própria.
+      if (!stageStarts.has(p.stage)) {
+        const start = p.stage === "translate" ? Math.max(jobStarted, ...stageEnds.values()) : now;
+        stageStarts.set(p.stage, start);
+      }
+      if (p.stage === "translate" && !stageStarts.has("synthesize")) stageStarts.set("synthesize", now);
+      if (li.classList.contains("skipped")) {
+        if (p.total && p.done >= p.total) finishStage(p.stage, now);
+        break;
+      }
+      // A transcrição pode enviar avisos mesmo depois de concluída.
+      $("#job-status").textContent = li.querySelector(".name").textContent.toLowerCase() + (p.message ? " — " + p.message : "");
+      if (stageEnds.has(p.stage)) break;
       const pct = p.total ? Math.min(100, Math.round((100 * p.done) / p.total)) : 0;
       li.classList.add("active");
       li.querySelector(".bar i").style.width = pct + "%";
       li.querySelector(".pct").textContent = p.total > 1 ? `${p.done}/${p.total}` : pct === 100 ? "ok" : "";
-      if (p.done >= p.total) li.className = "done";
-      $("#job-status").textContent = li.querySelector(".name").textContent.toLowerCase() + (p.message ? " — " + p.message : "");
+      // A mixagem inclui a montagem do vídeo final, que termina no evento done.
+      if (p.stage !== "mix" && p.total && p.done >= p.total) finishStage(p.stage, now);
       break;
     }
     case "done":
@@ -360,9 +415,17 @@ listen("job-event", (ev) => {
 });
 
 function showResult(r) {
+  stopJobTimer();
   lastResult = r;
-  $$("#stages li").forEach((li) => { if (!li.classList.contains("skipped")) li.className = "done"; });
-  $("#progress-card").classList.add("hidden");
+  const now = performance.now();
+  STAGE_ORDER.forEach((stage) => {
+    finishStage(stage, now);
+    if (!stageStarts.has(stage)) $(`#stages li[data-stage=${stage}]`).classList.add("skipped");
+  });
+  $("#job-status").textContent = "concluído";
+  $("#cancel").classList.add("hidden");
+  // Deixa os tempos das etapas disponíveis também depois da conclusão.
+  $("#progress-card").before($("#result-card"));
   $("#result-card").classList.remove("hidden");
   const m = Math.floor(r.elapsed_secs / 60), s = r.elapsed_secs % 60;
   $("#result-summary").textContent = `${r.title} · ${r.segments.length} falas · ${m}m${String(s).padStart(2, "0")}s`;
@@ -521,6 +584,7 @@ $("#project-redub").addEventListener("click", async () => {
   $("#project-card").classList.add("hidden");
   $("#progress-card").classList.remove("hidden");
   $("#job-title").textContent = project.title;
+  startJobTimer();
   try {
     await invoke("project_redub", { dir: project.dir });
   } catch (e) {
@@ -529,6 +593,7 @@ $("#project-redub").addEventListener("click", async () => {
 });
 
 function showError(msg) {
+  stopJobTimer();
   $("#progress-card").classList.add("hidden");
   $("#error-card").classList.remove("hidden");
   $("#error-text").textContent = humanizeError(msg);
@@ -537,11 +602,40 @@ function showError(msg) {
 function humanizeError(msg) {
   if (/cancelado/i.test(msg)) return "Dublagem cancelada.";
   if (/yt-dlp/i.test(msg) && /não encontrad/i.test(msg)) return "Para baixar do YouTube é preciso o yt-dlp. Instale com `pip install yt-dlp` ou use um arquivo local.\n\n" + msg;
-  if (/modelo .* não encontrado|não encontrado em/i.test(msg)) return "Um modelo necessário não está instalado. Vá em Modelos e baixe o conjunto padrão.\n\n" + msg;
+  if (/modelo .* não encontrado|não encontrado em/i.test(msg)) return "Um modelo necessário não está instalado. Vá em Modelos e baixe os modelos do nível escolhido.\n\n" + msg;
   return msg;
 }
 
 // ---------- modelos ----------
+let downloading = false;
+let levelModelsRequest = 0;
+
+async function refreshLevelModels() {
+  const request = ++levelModelsRequest;
+  const button = $("#dl-defaults");
+  const level = resolvedQuality();
+  button.disabled = true;
+  if (!level) {
+    button.textContent = "Escolha os modelos na lista abaixo";
+    return;
+  }
+  button.textContent = `Consultando modelos do nível ${level.label}…`;
+  try {
+    const models = await invoke("level_models", { quality: level.id });
+    if (request !== levelModelsRequest) return;
+    const missing = models.filter((m) => !m.installed);
+    const size = missing.reduce((sum, m) => sum + m.size_mb, 0);
+    button.textContent = missing.length
+      ? `Baixar modelos do nível ${level.label} (~${size} MB)`
+      : `Modelos do nível ${level.label} instalados`;
+    button.disabled = downloading || missing.length === 0;
+  } catch (e) {
+    if (request !== levelModelsRequest) return;
+    button.textContent = `Não foi possível consultar o nível ${level.label}`;
+    $("#dl-status").textContent = String(e);
+  }
+}
+
 async function refreshModels() {
   doctor = await invoke("doctor");
   renderReadiness();
@@ -561,31 +655,36 @@ async function refreshModels() {
         <span class="st ${m.installed ? "ok" : ""}">${m.installed ? "✓" : ""}</span>
         <span class="name">${m.name}${m.default ? " <em class='tag'>padrão</em>" : ""}<small>${m.description}</small></span>
         <span class="size">${m.size_mb} MB</span>
-        <button class="btn small" data-dl="${m.name}" ${m.installed ? "disabled" : ""}>${m.installed ? "Instalado" : "Baixar"}</button>`;
+        <button class="btn small" data-dl="${m.name}" ${m.installed || downloading ? "disabled" : ""}>${m.installed ? "Instalado" : "Baixar"}</button>`;
       g.appendChild(row);
     }
     list.appendChild(g);
   }
 }
 $("#refresh-models").addEventListener("click", refreshModels);
-$("#dl-defaults").addEventListener("click", () => download([]));
+$("#dl-defaults").addEventListener("click", () => {
+  const level = resolvedQuality();
+  if (level) download([], level.id);
+});
 $("#models-list").addEventListener("click", (e) => {
   const b = e.target.closest("[data-dl]");
   if (b) download([b.dataset.dl]);
 });
 
-async function download(names) {
+async function download(names, quality = null) {
+  if (downloading) return;
+  downloading = true;
   $("#dl-status").textContent = "preparando download…";
   $("#dl-progress").classList.remove("hidden");
   $("#dl-bar").style.width = "0%";
   $$("[data-dl]").forEach((b) => (b.disabled = true));
   $("#dl-defaults").disabled = true;
   try {
-    await invoke("download_models", { names });
+    await invoke("download_models", { names, quality });
   } catch (e) {
+    downloading = false;
     $("#dl-status").textContent = String(e);
     $("#dl-progress").classList.add("hidden");
-    $("#dl-defaults").disabled = false;
     refreshModels();
   }
 }
@@ -598,10 +697,10 @@ listen("models-progress", (ev) => {
   $("#dl-status").textContent = "baixando…";
 });
 listen("models-done", (ev) => {
+  downloading = false;
   const d = ev.payload;
   $("#dl-status").textContent = d.ok ? "✓ " + d.message : "⚠ " + d.message;
   $("#dl-progress").classList.add("hidden");
-  $("#dl-defaults").disabled = false;
   refreshModels();
 });
 

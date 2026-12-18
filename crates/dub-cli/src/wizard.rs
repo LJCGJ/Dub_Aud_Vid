@@ -33,18 +33,18 @@ pub fn run(initial_source: Option<String>) -> Result<Choices> {
 
     // Hardware, para as opções fazerem sentido na máquina do usuário.
     let doc = dub_runtime::doctor();
-    let gpu = doc.gpu_name.clone().unwrap_or_else(|| "nenhuma GPU detectada".into());
+    let gpu = doc.gpu_name.clone().unwrap_or_else(|| "nenhuma placa de vídeo detectada".into());
     eprintln!(
-        "Hardware: {gpu}{}{} · {} threads de CPU{}",
+        "Esta máquina: {gpu}{}{} · {} núcleos{}",
         if doc.gpu_integrated { " (integrada)" } else { "" },
-        doc.gpu_vram_mb.map(|v| format!(", {} MB VRAM", v)).unwrap_or_default(),
+        doc.gpu_vram_mb.map(|v| format!(", {} MB de memória de vídeo", v)).unwrap_or_default(),
         doc.cpu_threads,
-        doc.ram_free_mb.map(|m| format!(" · {:.1} GB de RAM livre", m as f64 / 1024.0)).unwrap_or_default()
+        doc.ram_free_mb.map(|m| format!(" · {:.1} GB de memória livre", m as f64 / 1024.0)).unwrap_or_default()
     );
     if doc.gpu_backends.is_empty() {
-        eprintln!("Este build não tem backend de GPU: tudo roda na CPU.");
+        eprintln!("Esta versão não usa placa de vídeo: tudo roda no processador.");
     } else {
-        eprintln!("GPU neste build: {}", doc.gpu_backends.join(", "));
+        eprintln!("Placa de vídeo disponível: {}", doc.gpu_backends.join(", "));
     }
     eprintln!();
 
@@ -52,16 +52,16 @@ pub fn run(initial_source: Option<String>) -> Result<Choices> {
     let source: String = match initial_source {
         Some(s) => s,
         None => Input::with_theme(&theme)
-            .with_prompt("Vídeo (URL do YouTube ou caminho de um arquivo)")
+            .with_prompt("Vídeo (link do YouTube ou caminho de um arquivo)")
             .validate_with(|s: &String| -> Result<(), String> {
                 let s = s.trim();
                 if s.is_empty() {
-                    return Err("informe uma URL ou um arquivo".into());
+                    return Err("informe um link ou um arquivo".into());
                 }
                 if dub_media::YtDlp::is_url(s) || std::path::Path::new(s.trim_matches('"')).is_file() {
                     Ok(())
                 } else {
-                    Err("não é uma URL nem um arquivo existente".into())
+                    Err("não é um link nem um arquivo existente".into())
                 }
             })
             .interact_text()?
@@ -71,22 +71,28 @@ pub fn run(initial_source: Option<String>) -> Result<Choices> {
     };
 
     // 2. Onde processar --------------------------------------------------------
-    let auto_plan = doc.plan.iter().map(|p| format!("{} na {}", short_role(p.role), p.device)).collect::<Vec<_>>().join(", ");
+    let auto_plan = doc.plan.iter().map(|p| format!("{} ({})", short_role(p.role), p.device)).collect::<Vec<_>>().join(", ");
     let has_gpu = !doc.gpu_backends.is_empty() && doc.devices.iter().any(|d| d != "CPU");
     let device_items: Vec<(DeviceMode, String)> = if has_gpu {
         vec![
             (DeviceMode::Auto, format!("Automático — {auto_plan}")),
-            (DeviceMode::Split, "Dividir — transcrição na CPU e voz na GPU, em paralelo".into()),
-            (DeviceMode::Gpu, "Só GPU — tudo que tiver backend vai para a GPU".into()),
-            (DeviceMode::Cpu, "Só CPU — ignora a GPU".into()),
+            (DeviceMode::Split, "Dividir — falas no processador e voz na placa de vídeo".into()),
+            (DeviceMode::Gpu, "Só placa de vídeo — usa a placa de vídeo sempre que possível".into()),
+            (DeviceMode::Cpu, "Só processador — não usa a placa de vídeo".into()),
         ]
     } else {
-        vec![(DeviceMode::Cpu, "CPU (não há GPU utilizável neste build/máquina)".into())]
+        vec![(DeviceMode::Cpu, "Só processador (sem placa de vídeo disponível)".into())]
     };
     let rec = doc.recommended.clone();
     let rec_mark = |yes: bool| if yes { " (recomendado)" } else { "" };
     if let Some(r) = &rec {
-        eprintln!("  recomendado: {} — {}", r.device.value, r.device.reason);
+        let name = match r.device.value {
+            DeviceMode::Auto => "Automático",
+            DeviceMode::Split => "Dividir",
+            DeviceMode::Gpu => "Só placa de vídeo",
+            DeviceMode::Cpu => "Só processador",
+        };
+        eprintln!("  recomendado: {name} — {}", r.device.reason);
     }
     let device_items: Vec<(DeviceMode, String)> = device_items
         .into_iter()
@@ -102,8 +108,8 @@ pub fn run(initial_source: Option<String>) -> Result<Choices> {
     // 3. Quanto do hardware usar --------------------------------------------------
     let perf_items: Vec<(Performance, String)> = vec![
         (Performance::Balanced, "Equilibrado — deixa um núcleo livre; o PC continua usável".to_string()),
-        (Performance::Eco, "Econômico — metade dos núcleos, sem GPU; para notebook ou máquina compartilhada".to_string()),
-        (Performance::Max, "Máximo — todos os núcleos e GPU sempre que possível".to_string()),
+        (Performance::Eco, "Econômico — metade dos núcleos, sem placa de vídeo (notebook)".to_string()),
+        (Performance::Max, "Máximo — todos os núcleos e placa de vídeo sempre que possível".to_string()),
     ]
     .into_iter()
     .map(|(p, l)| {
@@ -112,11 +118,16 @@ pub fn run(initial_source: Option<String>) -> Result<Choices> {
     })
     .collect();
     if let Some(r) = &rec {
-        eprintln!("  recomendado: {:?} — {}", r.performance.value, r.performance.reason);
+        let name = match r.performance.value {
+            Performance::Balanced => "Equilibrado",
+            Performance::Eco => "Econômico",
+            Performance::Max => "Máximo",
+        };
+        eprintln!("  recomendado: {name} — {}", r.performance.reason);
     }
     let perf_default =
         perf_items.iter().position(|(p, _)| rec.as_ref().map(|r| r.performance.value == *p).unwrap_or(false)).unwrap_or(0);
-    let performance = pick(&theme, "Uso do hardware", &perf_items, perf_default)?;
+    let performance = pick(&theme, "Uso do computador", &perf_items, perf_default)?;
 
     // 4. Qualidade: como num jogo, do Mínimo ao Ultra --------------------------
     let rec_quality = rec.as_ref().map(|r| r.quality.value);
@@ -147,7 +158,7 @@ pub fn run(initial_source: Option<String>) -> Result<Choices> {
     let whisper_model = pick_model(
         &theme,
         dub_core::paths::ModelKind::Whisper,
-        "Modelo de transcrição (whisper)",
+        "Modelo para entender as falas",
         &preset.whisper_model,
         Some(model_reason.as_str()),
     )?;
@@ -158,8 +169,8 @@ pub fn run(initial_source: Option<String>) -> Result<Choices> {
     // 5b. Tipo de conteúdo ----------------------------------------------------------
     let content_items: Vec<(dub_core::ContentMode, String)> = vec![
         (dub_core::ContentMode::Speech, "Dublar tudo (recomendado) — fala e canto recebem a voz em português".into()),
-        (dub_core::ContentMode::Auto, "Manter o canto — detecta canto e deixa a voz original nele; dubla a fala".into()),
-        (dub_core::ContentMode::Music, "Só legenda na música — mantém o canto, dubla só fala a seco".into()),
+        (dub_core::ContentMode::Auto, "Manter o canto — deixa a voz original nas músicas e dubla as falas".into()),
+        (dub_core::ContentMode::Music, "Só legenda na música — mantém o canto e dubla só falas sem música".into()),
     ];
     let content = pick(&theme, "Tipo de conteúdo", &content_items, 0)?;
 
@@ -326,10 +337,10 @@ fn download_entry(entry: &dub_models::ModelEntry) -> Result<()> {
 
 fn short_role(r: Role) -> &'static str {
     match r {
-        Role::Transcribe => "transcrição",
+        Role::Transcribe => "falas",
         Role::Translate => "tradução",
         Role::Synthesize => "voz",
-        Role::Separate => "separação",
+        Role::Separate => "fundo",
     }
 }
 
@@ -348,5 +359,21 @@ fn default_output_name(source: &str) -> String {
         let p = std::path::Path::new(source);
         let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "video".into());
         p.with_file_name(format!("{stem}.dub.pt-BR.mp4")).to_string_lossy().into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_roles_avoid_technical_jargon() {
+        let forbidden = ["transcrição", "separação", "preset", "gpu", "vram", "threads", "pipeline"];
+        for role in [Role::Transcribe, Role::Translate, Role::Synthesize, Role::Separate] {
+            let label = short_role(role).to_lowercase();
+            for word in forbidden {
+                assert!(!label.contains(word), "{:?} contém '{word}': {label}", role);
+            }
+        }
     }
 }

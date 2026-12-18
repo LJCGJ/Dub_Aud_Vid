@@ -17,13 +17,16 @@ pub struct ModelsArgs {
 enum ModelsCmd {
     /// Lista o catálogo e o que já está instalado (padrão)
     List,
-    /// Baixa modelos. Sem argumentos: o conjunto padrão (whisper medium + voz faber + tradutor en-pt)
+    /// Baixa modelos. Sem argumentos: os modelos do nível recomendado para a máquina
     Download {
         /// Nomes do catálogo (ver `dub models list`)
         names: Vec<String>,
         /// Baixa tudo do catálogo
         #[arg(long)]
         all: bool,
+        /// Nível de qualidade (auto, minimo, medio, alto ou ultra)
+        #[arg(long, conflicts_with_all = ["names", "all"])]
+        quality: Option<String>,
     },
     /// Mostra as pastas de modelos (busca e instalação)
     Path,
@@ -32,7 +35,7 @@ enum ModelsCmd {
 pub fn run(args: ModelsArgs) -> Result<()> {
     match args.cmd.unwrap_or(ModelsCmd::List) {
         ModelsCmd::List => list(),
-        ModelsCmd::Download { names, all } => download(names, all),
+        ModelsCmd::Download { names, all, quality } => download(names, all, quality),
         ModelsCmd::Path => {
             println!("Busca (em ordem):");
             for r in paths::model_roots() {
@@ -60,7 +63,7 @@ fn list() -> Result<()> {
         }
         println!();
     }
-    println!("Baixar: dub models download [nomes...]   |   tudo que é padrão: dub models download");
+    println!("Baixar: dub models download [nomes...]   |   nível: dub models download --quality <nível|auto>");
     Ok(())
 }
 
@@ -75,11 +78,21 @@ fn kind_title(k: ModelKind) -> &'static str {
     }
 }
 
-fn download(names: Vec<String>, all: bool) -> Result<()> {
+fn download(names: Vec<String>, all: bool, quality: Option<String>) -> Result<()> {
     let entries: Vec<ModelEntry> = if all {
         dub_models::catalog()
     } else if names.is_empty() {
-        dub_models::defaults()
+        let requested = quality.as_deref().unwrap_or("auto");
+        let (q, reason) = if requested.trim().eq_ignore_ascii_case("auto") {
+            let backend = dub_core::Backend::detect()
+                .with_compiled_gpu(dub_runtime::doctor::whisper_gpu_compiled(), dub_runtime::doctor::tts_gpu_compiled());
+            let recommendation = dub_runtime::recommend_quality(&backend);
+            (recommendation.value, format!("automático: {}", recommendation.reason))
+        } else {
+            (requested.parse::<dub_runtime::Quality>().map_err(anyhow::Error::msg)?, "escolhido pelo usuário".into())
+        };
+        eprintln!("Nível {} ({reason})", q.label());
+        dub_runtime::models_for(q).map_err(anyhow::Error::msg)?
     } else {
         names
             .iter()
@@ -125,4 +138,33 @@ fn download(names: Vec<String>, all: bool) -> Result<()> {
     }
     eprintln!("\nPronto. Confira com: dub doctor");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        models: ModelsArgs,
+    }
+
+    #[test]
+    fn download_aceita_nivel_e_preserva_as_formas_anteriores() {
+        let cli = Cli::try_parse_from(["models", "download", "--quality", "medio"]).unwrap();
+        assert!(
+            matches!(cli.models.cmd, Some(ModelsCmd::Download { names, all: false, quality: Some(q) }) if names.is_empty() && q == "medio")
+        );
+        let cli = Cli::try_parse_from(["models", "download"]).unwrap();
+        assert!(matches!(cli.models.cmd, Some(ModelsCmd::Download { names, all: false, quality: None }) if names.is_empty()));
+        let cli = Cli::try_parse_from(["models", "download", "medium"]).unwrap();
+        assert!(
+            matches!(cli.models.cmd, Some(ModelsCmd::Download { names, all: false, quality: None }) if names == vec!["medium".to_string()])
+        );
+        let cli = Cli::try_parse_from(["models", "download", "--all"]).unwrap();
+        assert!(matches!(cli.models.cmd, Some(ModelsCmd::Download { names, all: true, quality: None }) if names.is_empty()));
+        assert!(Cli::try_parse_from(["models", "download", "--quality", "auto", "--all"]).is_err());
+    }
 }

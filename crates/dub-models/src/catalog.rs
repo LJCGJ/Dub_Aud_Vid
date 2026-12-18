@@ -29,7 +29,8 @@ pub struct ModelEntry {
     pub name: String,
     pub description: String,
     pub files: Vec<FileSpec>,
-    /// Faz parte do conjunto padrão (`dub models download` sem argumentos).
+    /// Entra nos modelos de todo nível de qualidade (o whisper e o separador
+    /// dependem do nível: ver `dub_runtime::models_for`).
     #[serde(default)]
     pub default: bool,
 }

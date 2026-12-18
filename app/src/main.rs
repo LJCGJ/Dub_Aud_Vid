@@ -33,6 +33,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::doctor,
             commands::list_models,
+            commands::level_models,
             commands::download_models,
             commands::start_dub,
             commands::cancel_dub,

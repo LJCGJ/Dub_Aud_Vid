@@ -398,7 +398,7 @@ jobs:
           generate_release_notes: true
           body: |
             ## Instalação
-            **Windows:** baixe `Dub_*_x64-setup.exe`, instale e abra o Dub. Na aba *Modelos*, clique em *Baixar conjunto padrão* (~1,8 GB, uma vez). Não precisa de Python, ffmpeg nem nada mais.
+            **Windows:** baixe `Dub_*_x64-setup.exe`, instale e abra o Dub. Na aba *Modelos*, clique em *Baixar modelos do nível* (uma vez; o app mostra o tamanho). Não precisa de Python, ffmpeg nem nada mais.
             **macOS:** `Dub_*_aarch64.dmg` (Apple Silicon). Instale o ffmpeg com `brew install ffmpeg`.
             **Linux:** `.deb` ou `.AppImage`; instale o `ffmpeg` pela sua distribuição.
 

@@ -89,6 +89,7 @@
           <div>
             <h2 id="job-title">Preparando…</h2>
             <p id="job-status" class="muted">iniciando</p>
+            <p id="job-elapsed" class="muted">Decorrido: 00:00</p>
           </div>
           <button id="cancel" class="btn danger">Cancelar</button>
         </div>
@@ -178,7 +179,7 @@
         <p>Tudo roda no seu computador. Os modelos ficam em <code id="models-path">…</code>.</p>
       </header>
       <div class="actions row">
-        <button id="dl-defaults" class="btn primary">Baixar conjunto padrão</button>
+        <button id="dl-defaults" class="btn primary" disabled>Baixar modelos do nível</button>
         <button id="refresh-models" class="btn">Atualizar</button>
         <span id="dl-status" class="muted"></span>
       </div>
@@ -261,7 +262,7 @@
         <label class="check"><input type="checkbox" id="s-cpu" /> Forçar CPU (mesmo que "Só CPU" acima)</label>
         <label class="check"><input type="checkbox" id="s-separate" /> Separar voz do instrumental (MDX-Net) — música e efeitos ficam intactos; a dublagem entra por cima do instrumental</label>
         <label class="check"><input type="checkbox" id="s-diarize" /> Identificar falantes — cada personagem recebe a sua voz na dublagem</label>
-        <small class="muted">A separação usa o modelo <code>Kim_Vocal_2</code> (aba Modelos, faz parte do conjunto padrão). Sem ele, o original fica abaixado só enquanto a dublagem fala. Os recursos marcados "Python" usam engines opcionais; veja <code>py/README.md</code>.</small>
+        <small class="muted">A separação usa o modelo <code>Kim_Vocal_2</code> (aba Modelos, faz parte dos modelos dos níveis Médio, Alto e Ultra). Sem ele, o original fica abaixado só enquanto a dublagem fala. Os recursos marcados "Python" usam engines opcionais; veja <code>py/README.md</code>.</small>
       </div>
 
       <div class="card">

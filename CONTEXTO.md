@@ -107,3 +107,10 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   040 (Codex: baixar os modelos do nível, tempo decorrido no app) e 041
   (Gemini: textos dos níveis e do assistente). Decisão: o app não mostra
   estimativa de tempo restante enquanto não houver base medida.
+  As duas tarefas entraram no `main` depois de conferidas: 109 testes, app
+  compilado, e a tela testada em navegador sem interface com o backend
+  simulado (botão por nível, relógio, duração por etapa). O Claude trocou
+  "cerca de Nx" por "leva até Nx" nos níveis: os tempos foram medidos em 2
+  núcleos, o pior caso, e o Alto nem roda em máquina assim. O CI do Linux
+  ganhou alternativas para o ffmpeg (o BtbN responde 404 enquanto recria a
+  release diária).

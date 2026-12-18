@@ -87,6 +87,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .progress-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 14px; }
 .progress-head h2 { margin: 0 0 4px; }
 .progress-head p { margin: 0; }
+#job-elapsed { margin-top: 4px; font-variant-numeric: tabular-nums; }
 .stages { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
 .stages li { display: grid; grid-template-columns: 18px 1fr 60px; grid-template-rows: auto auto; align-items: center; gap: 4px 10px; opacity: 0.45; }
 .stages li.active, .stages li.done { opacity: 1; }

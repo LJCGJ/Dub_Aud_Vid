@@ -3,7 +3,7 @@
 
 use crate::settings::{self, Settings};
 use crate::state::{AppState, RunningJob};
-use dub_runtime::{DoctorReport, EngineChoice, JobEvent, JobRequest};
+use dub_runtime::{DoctorReport, EngineChoice, JobEvent, JobRequest, Quality};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,21 +43,52 @@ struct ModelsDone {
     message: String,
 }
 
-/// Baixa os modelos pedidos (ou o conjunto padrão se a lista vier vazia).
-#[tauri::command]
-pub fn download_models(app: AppHandle, state: State<'_, AppState>, names: Vec<String>) -> CmdResult<()> {
-    if state.downloading.swap(true, Ordering::SeqCst) {
-        return Err("já existe um download em andamento".into());
+fn resolve_quality(quality: &str) -> CmdResult<Quality> {
+    if quality.trim().eq_ignore_ascii_case("auto") {
+        let backend = dub_core::Backend::detect()
+            .with_compiled_gpu(dub_runtime::doctor::whisper_gpu_compiled(), dub_runtime::doctor::tts_gpu_compiled());
+        Ok(dub_runtime::recommend_quality(&backend).value)
+    } else {
+        quality.parse()
     }
+}
+
+#[derive(Serialize)]
+pub struct LevelModel {
+    name: String,
+    size_mb: u32,
+    installed: bool,
+}
+
+#[tauri::command]
+pub fn level_models(quality: String) -> CmdResult<Vec<LevelModel>> {
+    Ok(dub_runtime::models_for(resolve_quality(&quality)?)?
+        .into_iter()
+        .map(|m| LevelModel {
+            size_mb: m.total_mb(),
+            installed: dub_models::status(&m) != dub_models::InstallStatus::Missing,
+            name: m.name,
+        })
+        .collect())
+}
+
+/// Baixa os modelos pedidos ou, com a lista vazia, os do nível informado.
+#[tauri::command]
+pub fn download_models(app: AppHandle, state: State<'_, AppState>, names: Vec<String>, quality: Option<String>) -> CmdResult<()> {
     let entries: Vec<dub_models::ModelEntry> = if names.is_empty() {
-        dub_models::defaults()
+        match quality {
+            Some(q) => dub_runtime::models_for(resolve_quality(&q)?)?,
+            None => dub_models::defaults(),
+        }
     } else {
         names
             .iter()
             .map(|n| dub_models::find(n).ok_or_else(|| format!("'{n}' não está no catálogo")))
-            .collect::<Result<Vec<_>, _>>()
-            .inspect_err(|_| state.downloading.store(false, Ordering::SeqCst))?
+            .collect::<Result<Vec<_>, _>>()?
     };
+    if state.downloading.swap(true, Ordering::SeqCst) {
+        return Err("já existe um download em andamento".into());
+    }
 
     std::thread::Builder::new()
         .name("dub-models".into())
@@ -86,6 +117,7 @@ pub fn download_models(app: AppHandle, state: State<'_, AppState>, names: Vec<St
                 },
             );
         })
+        .inspect_err(|_| state.downloading.store(false, Ordering::SeqCst))
         .map_err(|e| e.to_string())?;
     Ok(())
 }

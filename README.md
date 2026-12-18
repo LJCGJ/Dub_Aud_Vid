@@ -8,7 +8,7 @@ O Dub traduz e dubla vídeos de gameplay em inglês para português do Brasil di
 ## Baixar e usar em 3 passos
 
 1. **Baixe e instale o Dub:** acesse a [página de releases](https://github.com/LJCGJ/Dub_Aud_Vid/releases) e baixe o instalador do seu sistema (no Windows, `Dub_*_x64-setup.exe`). O instalador do Windows já traz tudo incluído — ffmpeg, yt-dlp, onnxruntime e os dados do espeak-ng — e não precisa de Python.
-2. **Baixe os modelos uma única vez:** abra o Dub, vá em *Modelos* → *Baixar conjunto padrão* e aguarde o download terminar. Depois disso, a dublagem roda 100% offline.
+2. **Baixe os modelos uma única vez:** abra o Dub, vá em *Modelos* → *Baixar modelos do nível* e aguarde o download terminar. Depois disso, a dublagem roda 100% offline.
 3. **Escolha o vídeo e clique em Dublar:** selecione um arquivo do seu computador ou cole o link de um vídeo do YouTube e clique em **Dublar**.
 
 ![App](docs/app.png)
@@ -75,7 +75,7 @@ Em todos os níveis as vozes e a imagem do vídeo são as mesmas: o nível muda 
 
 ```
 dub                                                 # assistente: menus com as setas (fonte, CPU/GPU, modelo, voz, saída)
-dub models download                                 # whisper medium + voz pt_BR-faber + tradutor en→pt (~1,8 GB)
+dub models download                                 # os modelos do nível de qualidade recomendado para esta máquina
 dub video "https://www.youtube.com/watch?v=..."     # 100% nativo: whisper.cpp → CTranslate2 → Piper → remux
 dub video aula.mp4 --whisper-model large-v3-turbo-q5_0 --voice pt_BR-edresson-low
 dub video aula.mp4 --voice pf_dora                  # voz feminina (Kokoro, nativa)
