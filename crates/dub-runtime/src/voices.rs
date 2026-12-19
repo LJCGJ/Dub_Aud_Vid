@@ -384,6 +384,7 @@ mod tests {
             voice_id: Some("pt_BR-edresson-low".into()),
             gender: None,
             f0_hz: None,
+            tuning: None,
         };
         let ordinary = automatic_voice_names(DEFAULT_MALE_VOICE, DEFAULT_FEMALE_VOICE, &catalog, &[]);
         assert!(!ordinary.iter().any(|v| v == "pt_BR-edresson-low"));

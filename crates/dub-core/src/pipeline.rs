@@ -1231,6 +1231,24 @@ struct SynthCounts {
     reused: std::sync::atomic::AtomicUsize,
 }
 
+/// Correções absolutas sobre o TTS bruto, sem alterar o cache de síntese.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VoiceTuning {
+    pub semitones: f32,
+    pub tilt: f32,
+    pub bass_db: f32,
+    pub speed: f32,
+}
+
+impl VoiceTuning {
+    pub fn valid(self) -> bool {
+        (-4.0..=4.0).contains(&self.semitones)
+            && (-0.5..=0.5).contains(&self.tilt)
+            && (-3.0..=3.0).contains(&self.bass_db)
+            && (0.95..=1.05).contains(&self.speed)
+    }
+}
+
 /// Ajuste de voz de um personagem: o mesmo para todas as falas dele.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VoiceFit {
@@ -1299,7 +1317,13 @@ pub fn match_voices(segments: &[Segment], stretcher: &dyn Stretcher) -> Result<(
     for (who, items) in groups {
         let targets: Vec<_> = items.iter().map(|(i, _)| (segments[*i].f0_hz, segments[*i].brightness)).collect();
         let dubbed: Vec<_> = items.iter().map(|(_, a)| (a.median_f0(), a.brightness())).collect();
-        let fit = voice_fit(&targets, &dubbed);
+        let tuning = segments[items[0].0].tuning;
+        let fit = match tuning {
+            Some(t) if t.valid() => VoiceFit { pitch: 2.0_f32.powf(t.semitones / 12.0), tilt: t.tilt },
+            Some(_) => return Err(DubError::Audio("ajuste vocal fora dos limites".into())),
+            None => voice_fit(&targets, &dubbed),
+        };
+        let bass = tuning.map_or(0.0, |t| t.bass_db);
         info!(
             personagem = %who,
             falas = items.len(),
@@ -1307,7 +1331,7 @@ pub fn match_voices(segments: &[Segment], stretcher: &dyn Stretcher) -> Result<(
             inclinacao = %format!("{:+.2}", fit.tilt),
             "voz ajustada ao original (igual em todas as falas do personagem)"
         );
-        if fit.pitch == 1.0 && fit.tilt == 0.0 {
+        if fit.pitch == 1.0 && fit.tilt == 0.0 && bass == 0.0 {
             continue;
         }
         for (i, mut audio) in items {
@@ -1317,6 +1341,7 @@ pub fn match_voices(segments: &[Segment], stretcher: &dyn Stretcher) -> Result<(
             if fit.tilt != 0.0 {
                 audio.tilt(fit.tilt);
             }
+            audio.peaking_eq(160.0, 0.8, bass);
             if let Some(p) = &segments[i].dubbed_wav {
                 audio.write_wav(p)?;
             }

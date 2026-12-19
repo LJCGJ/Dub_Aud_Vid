@@ -19,6 +19,7 @@
     </div>
     <nav>
       <button class="nav-item active" data-view="dub">Dublar</button>
+      <button class="nav-item" data-view="compare">Comparar áudio</button>
       <button class="nav-item" data-view="models">Modelos <span id="models-badge" class="badge hidden"></span></button>
       <button class="nav-item" data-view="settings">Configurações</button>
       <button class="nav-item" data-view="about">Sobre</button>
@@ -120,6 +121,7 @@
         <div class="result-path" id="result-path"></div>
         <div class="actions row">
           <button id="open-video" class="btn primary">Abrir vídeo</button>
+          <button id="compare-result" class="btn">Comparar áudio</button>
           <button id="reveal-video" class="btn">Mostrar na pasta</button>
           <button id="open-srt" class="btn">Abrir legenda</button>
           <button id="new-job" class="btn ghost">Nova dublagem</button>
@@ -173,6 +175,96 @@
     </section>
 
     <!-- ===== Modelos ===== -->
+    <section id="view-compare" class="view">
+      <header class="view-head">
+        <h1>Comparar áudio</h1>
+        <p>Ouça o mesmo trecho nas duas versões. Para avaliar o timbre, prefira uma fala sem música ou efeitos.</p>
+      </header>
+      <form class="card" id="ab-form">
+        <div class="ab-pair hidden" id="ab-project">
+          <label class="field"><span>Personagem do projeto</span><select id="ab-character"></select></label>
+          <label class="field"><span>Fala da última exportação</span><select id="ab-line"></select></label>
+        </div>
+        <div class="ab-pair">
+          <div class="field">
+            <strong>A · Original</strong>
+            <button type="button" class="btn" id="ab-a">Escolher original</button>
+            <select id="ab-track" aria-label="Faixa original">
+              <option value="0">1ª faixa de áudio</option>
+              <option value="1">2ª faixa de áudio</option>
+            </select>
+          </div>
+          <div class="field">
+            <strong>B · Dublado</strong>
+            <button type="button" class="btn" id="ab-b">Escolher dublado</button>
+            <small>1ª faixa de áudio</small>
+            <button type="button" class="btn small" id="ab-embedded">Usar a 2ª faixa de B como original</button>
+          </div>
+        </div>
+        <label class="field">
+          <span>Áudio para escuta e análise</span>
+          <select id="ab-mode">
+            <option value="mix">Mixagem completa</option>
+            <option value="voice">Vozes isoladas · MDX-Net + WeSpeaker</option>
+          </select>
+          <small>O modo de voz usa Kim_Vocal_2 e WeSpeaker locais. Escolha uma fala sem sobreposição. A separação pode deixar resíduos de fundo.</small>
+        </label>
+        <div class="ab-range">
+          <label>Início (s)<input required id="ab-start" type="number" min="0" step="any" value="0"></label>
+          <label>Duração (s)<input required id="ab-duration" type="number" min="0.05" max="15" step="any" value="8"></label>
+          <button class="btn primary" id="ab-run">Analisar trecho</button>
+        </div>
+        <p id="ab-status" role="status" class="muted"></p>
+      </form>
+      <div class="card hidden" id="ab-tuning">
+        <h2>Ajuste vocal por personagem</h2>
+        <p class="muted">Selecione um personagem acima. A prévia compara até oito falas confirmadas com a síntese antes dos efeitos. O perfil vale para todas as falas dele.</p>
+        <div class="actions row">
+          <button id="ab-suggest" class="btn">Calcular ajustes</button>
+          <button id="ab-reset" class="btn ghost">Restaurar automático</button>
+        </div>
+        <p id="ab-advice" role="status"></p>
+        <button id="ab-apply" class="btn primary hidden">Aplicar e redublar em novo arquivo</button>
+      </div>
+      <div id="ab-report" class="card hidden">
+        <div class="ab-controls">
+          <button class="btn" id="ab-play-a">Ouvir A</button>
+          <button class="btn" id="ab-play-b">Ouvir B</button>
+          <button class="btn ghost" id="ab-stop">Parar</button>
+          <span class="muted" id="ab-position"></span>
+        </div>
+        <input type="range" aria-label="Posição no trecho" id="ab-seek" min="0" step="0.001" value="0">
+        <div class="ab-pair ab-graphs">
+          <figure><figcaption>A · Original</figcaption>
+            <div><canvas id="ab-map-a" aria-label="Espectrograma original"></canvas><i id="ab-head-a"></i></div>
+          </figure>
+          <figure><figcaption>B · Dublado</figcaption>
+            <div><canvas id="ab-map-b" aria-label="Espectrograma dublado"></canvas><i id="ab-head-b"></i></div>
+          </figure>
+        </div>
+        <div class="ab-scale"><span>Tempo →</span><span>−90</span><i></i><span>0 dBFS</span></div>
+        <div id="ab-voice-report" class="hidden">
+          <strong id="ab-voice-score"></strong>
+          <p class="muted">O WeSpeaker compara as vozes deste trecho pelo cosseno entre vetores, de −1 a 1. Valores maiores indicam vetores mais próximos. Idioma, interpretação e ruído influenciam o resultado. O índice não é uma porcentagem de identidade.</p>
+        </div>
+        <p id="ab-match"></p>
+        <small class="muted">O índice compara a distribuição de energia por bandas. Música e efeitos em comum podem elevar o valor mesmo com vozes diferentes. Não mede identidade vocal nem qualidade da tradução.</small>
+        <table>
+          <thead><tr><th>Medida</th><th>Original</th><th>Dublado</th><th>B − A</th></tr></thead>
+          <tbody id="ab-values"></tbody>
+        </table>
+        <p class="muted">Análise em mono a 48 kHz. A altura (F0) é estimada entre 60 e 600 Hz. Instrumentos também podem gerar periodicidade. O centroide indica o brilho do som.</p>
+        <details>
+          <summary>Como interpretar o timbre</summary>
+          <p>F1 a F3 são estimativas de ressonâncias pelos picos da envoltória harmônica. Use uma vogal sustentada. Vogais diferentes mudam os valores mesmo na mesma voz.</p>
+          <p>H2 a H5 mostram o nível dos harmônicos em relação ao fundamental H1. Valores negativos indicam harmônicos mais fracos que H1.</p>
+          <p>A relação harmônicos/ruído (HNR) estima a periodicidade por autocorrelação. Um valor alto também pode vir de um instrumento. As medidas de timbre usam medianas das janelas periódicas válidas.</p>
+          <p>O índice espectral usa o cosseno entre amplitudes em bandas de um terço de oitava. Zero indica ausência de sobreposição e um indica perfis proporcionais.</p>
+        </details>
+        <small class="muted">As bandas mostram a fração da energia entre 20 Hz e 20 kHz. Diferenças de porcentagem em pontos percentuais (pp). O traço indica medida indisponível.</small>
+      </div>
+    </section>
+
     <section id="view-models" class="view">
       <header class="view-head">
         <h1>Modelos</h1>
@@ -286,6 +378,8 @@
     </section>
   </main>
 
+  <script src="acoustics.js"></script>
   <script src="app.js"></script>
+  <script src="compare.js"></script>
 </body>
 </html>

@@ -443,9 +443,19 @@ pub fn installed_voices() -> Vec<String> {
 /// Redubla um projeto: aplica o cadastro de personagens e gera de novo só o
 /// áudio das falas cuja assinatura mudou (texto, personagem, voz ou modelo).
 /// Não separa, não transcreve, não identifica falantes e não traduz.
-pub fn run_redub(req: &RedubRequest, cancel: Arc<AtomicBool>, mut on_event: impl FnMut(JobEvent)) -> Result<JobResult> {
+pub fn run_redub(req: &RedubRequest, cancel: Arc<AtomicBool>, on_event: impl FnMut(JobEvent)) -> Result<JobResult> {
+    redub_with_change(req, None, cancel, on_event)
+}
+
+pub fn redub_with_change(
+    req: &RedubRequest,
+    change: Option<&crate::tuning::Change>,
+    cancel: Arc<AtomicBool>,
+    mut on_event: impl FnMut(JobEvent),
+) -> Result<JobResult> {
     let started = Instant::now();
     let mut project = Project::load(&req.project)?;
+    let adjusted = change.map(|c| crate::tuning::apply(&mut project, c)).transpose()?;
     let orig = project.meta.request.clone();
     let mode = if req.force_cpu || orig.force_cpu { dub_core::DeviceMode::Cpu } else { orig.device_mode };
     let backend = Backend::detect()
@@ -483,7 +493,7 @@ pub fn run_redub(req: &RedubRequest, cancel: Arc<AtomicBool>, mut on_event: impl
     let video = project.video();
     let input = VideoInput::open(&video.to_string_lossy(), &project.dir).context("abrir vídeo do projeto")?;
     let mut out_path =
-        req.output.clone().or_else(|| project.meta.output.clone()).unwrap_or_else(|| input.default_output(&orig.target_lang));
+        adjusted.or_else(|| req.output.clone()).or_else(|| project.meta.output.clone()).unwrap_or_else(|| input.default_output(&orig.target_lang));
     if out_path.extension().is_none() {
         out_path.set_extension("mp4");
     }

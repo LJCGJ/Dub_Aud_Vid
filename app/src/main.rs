@@ -41,12 +41,16 @@ fn main() {
             commands::get_settings,
             commands::save_settings,
             commands::pick_video,
+            commands::pick_comparison,
+            commands::comparison_pcm,
+            commands::comparison_voices,
             commands::pick_folder,
             commands::open_path,
             commands::reveal_path,
             commands::voices_available,
             commands::project_open,
             commands::project_edit,
+            commands::tuning_preview,
             commands::project_redub,
         ])
         .run(tauri::generate_context!())

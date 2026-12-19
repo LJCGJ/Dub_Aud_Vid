@@ -79,6 +79,8 @@ pub struct Character {
     pub gender: Option<Gender>,
     /// Tom mediano da voz original, em Hz.
     pub f0_hz: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tuning: Option<dub_core::pipeline::VoiceTuning>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,6 +90,8 @@ pub struct Line {
     /// O usuário conferiu o personagem desta fala: sai da lista de revisão.
     #[serde(default)]
     pub reviewed: bool,
+    #[serde(default)]
+    pub pending_audio: bool,
     #[serde(flatten)]
     pub segment: Segment,
 }
@@ -186,6 +190,9 @@ impl Project {
     fn validate(&self) -> Result<()> {
         let mut seen = std::collections::HashSet::new();
         for c in &self.characters {
+            if c.tuning.is_some_and(|t| !t.valid()) {
+                bail!("ajuste vocal inválido em {}", c.character_id);
+            }
             if !seen.insert(c.character_id.as_str()) {
                 bail!("personagem repetido em {CHARACTERS_FILE}: {}", c.character_id);
             }
@@ -238,12 +245,19 @@ impl Project {
                         voice_id: voice_of(s),
                         gender: s.gender,
                         f0_hz: s.f0_hz,
+                        tuning: None,
                     });
                     n - 1
                 });
                 Some(characters[i].character_id.clone())
             };
-            lines.push(Line { segment_id: format!("SEG_{:04}", s.index + 1), character_id, reviewed: false, segment: s.clone() });
+            lines.push(Line {
+                segment_id: format!("SEG_{:04}", s.index + 1),
+                character_id,
+                reviewed: false,
+                pending_audio: false,
+                segment: s.clone(),
+            });
         }
         Self { dir: dir.to_path_buf(), meta, characters, lines }
     }
@@ -301,6 +315,14 @@ impl Project {
             bail!("voz '{voice}' não está instalada; disponíveis: {}", known.join(", "));
         }
         let i = self.find_character(character)?;
+        if self.characters[i].voice_id.as_deref() != Some(voice) {
+            self.characters[i].tuning = None;
+            for line in &mut self.lines {
+                if line.character_id.as_ref() == Some(&self.characters[i].character_id) {
+                    line.pending_audio = true;
+                }
+            }
+        }
         self.characters[i].voice_id = Some(voice.to_string());
         Ok(())
     }
@@ -311,6 +333,9 @@ impl Project {
         let l = self.find_line(line)?;
         if self.lines[l].segment.is_singing() {
             bail!("a fala {} é canto (voz original mantida) e não tem personagem", self.lines[l].segment_id);
+        }
+        if self.lines[l].character_id.as_ref() != Some(&self.characters[c].character_id) {
+            self.lines[l].pending_audio = true;
         }
         self.lines[l].character_id = Some(self.characters[c].character_id.clone());
         self.lines[l].reviewed = true;
@@ -331,6 +356,9 @@ impl Project {
             bail!("a tradução não pode ficar vazia");
         }
         let l = self.find_line(line)?;
+        if self.lines[l].segment.target_text.as_deref() != Some(text) {
+            self.lines[l].pending_audio = true;
+        }
         self.lines[l].segment.target_text = Some(text.to_string());
         Ok(())
     }
@@ -355,6 +383,7 @@ impl Project {
             voice_id: voice.map(str::to_string),
             gender: None,
             f0_hz: None,
+            tuning: None,
         });
         Ok(id)
     }
@@ -415,6 +444,7 @@ impl Project {
             .map(|l| {
                 let mut s = l.segment.clone();
                 s.speaker = l.character_id.clone().map(Speaker);
+                s.tuning = self.characters.iter().find(|c| Some(&c.character_id) == l.character_id.as_ref()).and_then(|c| c.tuning);
                 s.dubbed_wav = None;
                 s
             })
@@ -434,6 +464,7 @@ impl Project {
         for s in synthesized {
             if let Some(l) = self.lines.iter_mut().find(|l| l.segment.index == s.index) {
                 l.segment.audio_hash = s.audio_hash.clone();
+                l.pending_audio = false;
             }
         }
     }
@@ -500,6 +531,62 @@ mod tests {
         Project::from_run(dir, meta(), &segs, |s| {
             Some(if s.speaker.as_ref().unwrap().0 == "falante-1" { "voz_a" } else { "voz_b" }.to_string())
         })
+    }
+
+    #[test]
+    fn previa_mede_cache_e_bloqueia_edicao_pendente() {
+        if dub_media::Ffmpeg::locate().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = sample(dir.path());
+        let tone = |hz: f32| {
+            let samples = (0..32_000)
+                .map(|i| 0.3 * (std::f32::consts::TAU * hz * i as f32 / 16_000.0).sin())
+                .collect();
+            dub_core::AudioBuffer::new(16_000, samples)
+        };
+        std::fs::create_dir_all(p.audio_cache()).unwrap();
+        tone(120.0).write_wav(dir.path().join("voz.wav")).unwrap();
+        tone(200.0).write_wav(p.audio_cache().join("0123456789abcdef.wav")).unwrap();
+        p.lines[0].segment.audio_hash = Some("0123456789abcdef".into());
+        p.save().unwrap();
+        let preview = crate::tuning::preview(dir.path(), "1", false).unwrap();
+        assert_eq!(preview.used, 1);
+        let t = preview.change.profile.unwrap();
+        assert!(t.valid() && t.semitones < -3.9);
+        p.set_text("1", "Outro texto").unwrap();
+        p.save().unwrap();
+        assert!(crate::tuning::preview(dir.path(), "1", false).is_err());
+    }
+
+    #[test]
+    fn perfil_do_personagem_persiste_e_nao_altera_o_cache() {
+        use dub_core::pipeline::VoiceTuning;
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = sample(dir.path());
+        let t = VoiceTuning { semitones: -1.5, tilt: 0.08, bass_db: 1.0, speed: 1.02 };
+        p.characters[0].tuning = Some(t);
+        p.meta.output = Some(dir.path().join("saida.mp4"));
+        p.save().unwrap();
+        let mut q = Project::load(dir.path()).unwrap();
+        let prepared = q.prepared();
+        assert_eq!(prepared.segments[0].tuning, Some(t));
+        assert_eq!(prepared.segments[1].tuning, None);
+        assert_eq!(prepared.segments[2].tuning, Some(t));
+        assert_eq!(prepared.segments[0].audio_hash.as_deref(), Some("hash0"));
+        let reset = crate::tuning::preview(dir.path(), "1", true).unwrap().change;
+        let mut changed = q.clone();
+        changed.rename("1", "Novo").unwrap();
+        assert!(crate::tuning::apply(&mut changed, &reset).is_err());
+        let output = crate::tuning::apply(&mut q, &reset).unwrap();
+        assert_ne!(Some(output), q.meta.output);
+        assert_eq!(q.characters[0].tuning, None);
+        let mut saved = Project::load(dir.path()).unwrap();
+        assert_eq!(saved.characters[0].tuning, Some(t));
+        saved.set_voice("1", "outra", &[]).unwrap();
+        assert_eq!(saved.characters[0].tuning, None);
+        assert!(saved.lines[0].pending_audio && !saved.lines[1].pending_audio);
     }
 
     #[test]

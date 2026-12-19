@@ -150,6 +150,9 @@ pub struct Segment {
     pub dubbed_wav: Option<std::path::PathBuf>,
     /// Fator de velocidade aplicado para caber na janela (1.0 = sem ajuste).
     pub speed_factor: f32,
+    /// Perfil do personagem na redublagem. Persistido uma vez em characters.json.
+    #[serde(skip)]
+    pub tuning: Option<crate::pipeline::VoiceTuning>,
     /// Assinatura do áudio sintetizado (texto + voz + modelo + parâmetros).
     /// Mesma assinatura, mesmo áudio: é o que permite redublar só o que mudou.
     #[serde(default)]
@@ -174,6 +177,7 @@ impl Segment {
             target_text: None,
             dubbed_wav: None,
             speed_factor: 1.0,
+            tuning: None,
             audio_hash: None,
         }
     }

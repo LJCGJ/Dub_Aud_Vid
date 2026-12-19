@@ -84,7 +84,15 @@ pub fn plan_all(segments: &mut [Segment], dubbed_lens: &[f64], cfg: &TimingConfi
     let mut plans = Vec::with_capacity(n);
     for i in 0..n {
         let next_start = segments.get(i + 1).map(|s| s.start);
-        let plan = plan_fit(&segments[i], dubbed_lens.get(i).copied().unwrap_or(0.0), next_start, cfg);
+        let len = dubbed_lens.get(i).copied().unwrap_or(0.0);
+        let mut plan = plan_fit(&segments[i], len, next_start, cfg);
+        if let Some(t) = segments[i].tuning.filter(|t| t.valid() && t.speed != 1.0 && len > 0.0 && plan.window > 0.0) {
+            // A preferência não pode aumentar o transbordo nem ultrapassar o limite do projeto.
+            let needed = (len / plan.window) as f32;
+            let floor = cfg.min_speed.max(needed).min(plan.speed);
+            plan.speed = (plan.speed * t.speed).max(floor).min(cfg.max_speed.max(floor));
+            plan.overflow = (len / plan.speed as f64 - plan.window).max(0.0);
+        }
         segments[i].speed_factor = plan.speed;
         plans.push(plan);
     }
@@ -97,6 +105,23 @@ mod tests {
 
     fn seg(start: f64, end: f64) -> Segment {
         Segment::new(0, start, end, "x")
+    }
+
+    #[test]
+    fn perfil_respeita_o_limite_e_nao_aumenta_transbordo() {
+        use crate::pipeline::VoiceTuning;
+        let mut segments = [seg(0.0, 1.0), seg(1.0, 2.0)];
+        let mut profile = VoiceTuning { semitones: 0.0, tilt: 0.0, bass_db: 0.0, speed: 0.95 };
+        segments[0].tuning = Some(profile);
+        let cfg = TimingConfig::default();
+        let plans = plan_all(&mut segments, &[1.2, 1.0], &cfg);
+        assert_eq!(plans[0].speed, 1.2);
+        assert_eq!(plans[1].speed, 1.0);
+        profile.speed = 1.05;
+        segments[0].tuning = Some(profile);
+        assert_eq!(plan_all(&mut segments, &[1.34, 1.0], &cfg)[0].speed, cfg.max_speed);
+        profile.bass_db = f32::NAN;
+        assert!(!profile.valid());
     }
 
     #[test]

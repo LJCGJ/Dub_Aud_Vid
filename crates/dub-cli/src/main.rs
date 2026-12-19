@@ -1,3 +1,4 @@
+mod compare_cmd;
 mod models_cmd;
 mod project_cmd;
 mod wizard;
@@ -35,6 +36,8 @@ enum Cmd {
     Models(models_cmd::ModelsArgs),
     /// Revisa personagens, vozes e falas de um vídeo já dublado e redubla só o que mudou
     Project(project_cmd::ProjectArgs),
+    /// Compara dois arquivos ou uma fala do projeto, com relatório A/B opcional
+    Compare(compare_cmd::CompareArgs),
 }
 
 #[derive(Args)]
@@ -171,6 +174,7 @@ fn main() -> Result<()> {
         }
         Some(Cmd::Doctor) => doctor(),
         Some(Cmd::Models(args)) => models_cmd::run(args),
+        Some(Cmd::Compare(args)) => compare_cmd::run(args),
         Some(Cmd::Project(args)) => project_cmd::run(args),
         Some(Cmd::Video(args)) => {
             let mut a = *args;

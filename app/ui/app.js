@@ -37,6 +37,11 @@ let lastResult = null;
 
 // ---------- navegação ----------
 function show(view) {
+  if (view !== "compare") $("#ab-stop").click();
+  else {
+    $("main").scrollTop = 0;
+    document.dispatchEvent(new Event("ab-project-update"));
+  }
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
   $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   if (view === "models") refreshModels();
@@ -476,7 +481,7 @@ async function loadProject(dir, standalone) {
     if (standalone) showError(String(e));
     return;
   }
-  projectDirty = false;
+  projectDirty = project.lines.some(l => l.pending_audio);
   $("#project-close").classList.toggle("hidden", !standalone);
   renderProject();
   $("#project-card").classList.remove("hidden");
@@ -493,6 +498,9 @@ function lineRow(l, review) {
   const who = l.singing
     ? `<span class="muted">♪ canto (voz original)</span>`
     : `<select data-line-character="${esc(l.segment_id)}">${characterOptions(l.character_id)}</select>`;
+  const compare = project.output
+    ? `<button class="btn small" data-compare="${esc(l.segment_id)}">Comparar</button> `
+    : "";
   const extra = review
     ? `<button class="btn small" data-line-confirm="${esc(l.segment_id)}" title="${esc(sim)}">Está certo</button>`
     : `<span class="muted">${l.needs_review ? "⚠" : ""}</span>`;
@@ -500,11 +508,12 @@ function lineRow(l, review) {
     <div class="when">${clock(l.start)}<small>fala ${l.number}</small></div>
     <input type="text" value="${esc(l.text)}" data-line-text="${esc(l.segment_id)}" ${l.singing ? "disabled" : ""} spellcheck="false" />
     ${who}${extra}
-    <div class="src">${esc(l.source)}${review ? " · " + esc(sim) : ""}</div>
+    <div class="src">${compare}${esc(l.source)}${review ? " · " + esc(sim) : ""}</div>
   </div>`;
 }
 
 function renderProject() {
+  document.dispatchEvent(new Event("ab-project-update"));
   const p = project;
   $("#project-title").textContent = `${p.title} · ${p.lines.length} falas · ${p.dir}`;
   const voices = (sel) =>
@@ -574,7 +583,9 @@ $("#open-project").addEventListener("click", async () => {
   $("#error-card").classList.add("hidden");
   await loadProject(dir, true);
 });
-$("#project-redub").addEventListener("click", async () => {
+$("#project-redub").addEventListener("click", () => startRedub(null));
+
+async function startRedub(change) {
   if (!project) return;
   resetProgress();
   // A redublagem parte das falas guardadas: só voz, ajuste e mixagem.
@@ -586,11 +597,11 @@ $("#project-redub").addEventListener("click", async () => {
   $("#job-title").textContent = project.title;
   startJobTimer();
   try {
-    await invoke("project_redub", { dir: project.dir });
+    await invoke("project_redub", { dir: project.dir, change });
   } catch (e) {
     showError(String(e));
   }
-});
+}
 
 function showError(msg) {
   stopJobTimer();

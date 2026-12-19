@@ -248,6 +248,47 @@ pub fn pick_video(app: AppHandle) -> Option<PathBuf> {
 }
 
 #[tauri::command]
+pub fn pick_comparison(app: AppHandle) -> Option<PathBuf> {
+    app.dialog()
+        .file()
+        .add_filter(
+            "Áudio ou vídeo",
+            &["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "mp4", "mkv", "mov", "webm", "avi", "m4v"],
+        )
+        .blocking_pick_file()
+        .and_then(|f| f.into_path().ok())
+}
+
+#[tauri::command]
+pub async fn comparison_pcm(path: PathBuf, track: u8, start: f64, duration: f64) -> CmdResult<tauri::ipc::Response> {
+    tauri::async_runtime::spawn_blocking(move || {
+        dub_runtime::Ffmpeg::locate()
+            .and_then(|ff| ff.comparison_pcm(&path, track, start, duration))
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn comparison_voices(
+    original: PathBuf,
+    dubbed: PathBuf,
+    track: u8,
+    start: f64,
+    duration: f64,
+) -> CmdResult<tauri::ipc::Response> {
+    tauri::async_runtime::spawn_blocking(move || {
+        dub_runtime::comparison::voices(&original, &dubbed, track, start, duration)
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub fn pick_folder(app: AppHandle) -> Option<PathBuf> {
     app.dialog().file().blocking_pick_folder().and_then(|f| f.into_path().ok())
 }
@@ -275,9 +316,11 @@ pub struct LineView {
     segment_id: String,
     number: usize,
     start: f64,
+    end: f64,
     text: String,
     source: String,
     character_id: Option<String>,
+    pending_audio: bool,
     needs_review: bool,
     similarity: Option<f32>,
     singing: bool,
@@ -288,6 +331,7 @@ pub struct LineView {
 pub struct ProjectView {
     dir: PathBuf,
     title: String,
+    original: PathBuf,
     output: Option<PathBuf>,
     characters: Vec<dub_runtime::CharacterSummary>,
     lines: Vec<LineView>,
@@ -310,6 +354,11 @@ fn project_view(p: &dub_runtime::Project) -> ProjectView {
     ProjectView {
         dir: p.dir.clone(),
         title: p.meta.title.clone(),
+        original: if p.video().is_file() {
+            p.video()
+        } else {
+            p.audio_hq().filter(|f| f.is_file()).unwrap_or_else(|| p.audio())
+        },
         output: p.meta.output.clone(),
         characters: p.summaries(),
         lines: p
@@ -319,9 +368,11 @@ fn project_view(p: &dub_runtime::Project) -> ProjectView {
                 segment_id: l.segment_id.clone(),
                 number: l.segment.index + 1,
                 start: l.segment.start,
+                end: l.segment.end,
                 text: l.segment.target_text.clone().unwrap_or_default(),
                 source: l.segment.source_text.clone(),
                 character_id: l.character_id.clone(),
+                pending_audio: l.pending_audio,
                 needs_review: l.needs_review(),
                 similarity: l.segment.speaker_similarity,
                 singing: l.segment.is_singing(),
@@ -363,7 +414,21 @@ pub fn project_edit(dir: PathBuf, edit: ProjectEdit) -> CmdResult<ProjectView> {
 }
 
 #[tauri::command]
-pub fn project_redub(app: AppHandle, state: State<'_, AppState>, dir: PathBuf) -> CmdResult<()> {
+pub async fn tuning_preview(dir: PathBuf, character: String, reset: bool) -> CmdResult<dub_runtime::tuning::Preview> {
+    tauri::async_runtime::spawn_blocking(move || {
+        dub_runtime::tuning::preview(&dir, &character, reset).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn project_redub(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    dir: PathBuf,
+    change: Option<dub_runtime::tuning::Change>,
+) -> CmdResult<()> {
     {
         let job = state.job.lock().map_err(|_| "estado inconsistente")?;
         if job.is_some() {
@@ -378,7 +443,7 @@ pub fn project_redub(app: AppHandle, state: State<'_, AppState>, dir: PathBuf) -
         .name("dub-redub".into())
         .spawn(move || {
             let app_ev = app.clone();
-            let result = dub_runtime::run_redub(&req, cancel, |ev| {
+            let result = dub_runtime::job::redub_with_change(&req, change.as_ref(), cancel, |ev| {
                 let _ = app_ev.emit("job-event", &ev);
             });
             if let Err(e) = result {

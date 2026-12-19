@@ -55,6 +55,23 @@ enum ProjectCmd {
         #[arg(long)]
         voice: Option<String>,
     },
+    /// Calcula o perfil de um personagem. Só redubla com --apply
+    Tune {
+        dir: PathBuf,
+        /// ID, nome ou número do personagem
+        character: String,
+        /// Retoma o ajuste automático no lugar do perfil
+        #[arg(long)]
+        reset: bool,
+        /// Aplica e redubla em outro arquivo
+        #[arg(long)]
+        apply: bool,
+        /// Exibe a prévia estruturada para automação
+        #[arg(long, conflicts_with = "apply")]
+        json: bool,
+        #[arg(long, requires = "apply")]
+        cpu: bool,
+    },
     /// Gera o vídeo de novo, sintetizando só as falas que mudaram
     Redub {
         dir: PathBuf,
@@ -179,14 +196,41 @@ pub fn run(args: ProjectArgs) -> Result<()> {
             let id = p.add_character(&name, voice.as_deref(), &installed_voices())?;
             Ok(format!("personagem {id} ({name}) criado; use `dub project assign` para dar falas a ele"))
         }),
-        ProjectCmd::Redub { dir, out, cpu } => redub(RedubRequest { project: dir, output: out, force_cpu: cpu }),
+        ProjectCmd::Tune { dir, character, reset, apply, json, cpu } => {
+            let preview = dub_runtime::tuning::preview(&dir, &character, reset)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&preview)?);
+                return Ok(());
+            }
+            if let Some(t) = preview.change.profile {
+                println!("{} · {} de {} falas usadas", preview.name, preview.used, preview.total);
+                if let (Some(a), Some(b)) = (preview.original_hz, preview.synthetic_hz) {
+                    println!("Mediana original {a:.1} Hz · síntese antes dos efeitos {b:.1} Hz");
+                }
+                println!(
+                    "Tom {:+.2} semitons · graves {:+.2} dB · inclinação {:+.2} · velocidade {:+.1}% (sujeita ao encaixe)",
+                    t.semitones, t.bass_db, t.tilt, (t.speed - 1.0) * 100.0
+                );
+                if !preview.separated {
+                    eprintln!("A referência contém o fundo da cena. Confira a sugestão.");
+                }
+            } else {
+                println!("{} · restaurar ajuste automático", preview.name);
+            }
+            if !apply {
+                println!("Prévia. Acrescente --apply para redublar em novo arquivo.");
+                return Ok(());
+            }
+            redub(RedubRequest { project: dir, output: None, force_cpu: cpu }, Some(preview.change))
+        }
+        ProjectCmd::Redub { dir, out, cpu } => redub(RedubRequest { project: dir, output: out, force_cpu: cpu }, None),
     }
 }
 
-fn redub(req: RedubRequest) -> Result<()> {
+fn redub(req: RedubRequest, change: Option<dub_runtime::tuning::Change>) -> Result<()> {
     let (tx, rx) = crossbeam_channel::unbounded::<Progress>();
     let ui = std::thread::spawn(move || crate::progress_ui(rx));
-    let result = dub_runtime::run_redub(&req, Arc::new(AtomicBool::new(false)), |ev| match ev {
+    let result = dub_runtime::job::redub_with_change(&req, change.as_ref(), Arc::new(AtomicBool::new(false)), |ev| match ev {
         JobEvent::Status { message } => eprintln!("▶ {message}…"),
         JobEvent::Opened { title, .. } => eprintln!("▶ projeto: {title}"),
         JobEvent::Progress(p) => {

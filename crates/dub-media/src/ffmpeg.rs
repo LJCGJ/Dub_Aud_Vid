@@ -69,6 +69,47 @@ impl Ffmpeg {
         Ok(Self { ffmpeg: find("ffmpeg")?, ffprobe: find("ffprobe")? })
     }
 
+    /// Trecho mono para escuta e medição na mesma escala nas duas faixas.
+    pub fn comparison_pcm(&self, input: &Path, track: u8, start: f64, duration: f64) -> Result<Vec<u8>> {
+        self.clip_pcm(input, track, start, duration, false)
+    }
+
+    /// Preserva os canais e usa a taxa nativa do MDX-Net antes da separação.
+    pub fn comparison_stereo(&self, input: &Path, track: u8, start: f64, duration: f64) -> Result<Vec<u8>> {
+        self.clip_pcm(input, track, start, duration, true)
+    }
+
+    fn clip_pcm(&self, input: &Path, track: u8, start: f64, duration: f64, stereo: bool) -> Result<Vec<u8>> {
+        if !input.is_file() || track > 1 || !start.is_finite() || start < 0.0 || !(0.05..=15.0).contains(&duration) {
+            return Err(DubError::Media("Confira o arquivo, a faixa e o intervalo escolhido.".into()));
+        }
+        let mut cmd = Command::new(&self.ffmpeg);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let out = cmd
+            .args(["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-ss"])
+            .arg(format!("{start:.6}"))
+            .arg("-i")
+            .arg(input)
+            .arg("-map")
+            .arg(format!("0:a:{track}"))
+            .arg("-t")
+            .arg(format!("{duration:.6}"))
+            .args(if stereo { ["-ac", "2", "-ar", "44100"] } else { ["-ac", "1", "-ar", "48000"] })
+            .args(["-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"])
+            .output()?;
+        if !out.status.success() {
+            return Err(DubError::Media("Não foi possível ler a faixa. Confira o arquivo e o número da faixa.".into()));
+        }
+        if out.stdout.is_empty() {
+            return Err(DubError::Media("Sem áudio neste intervalo. Tente um início anterior.".into()));
+        }
+        Ok(out.stdout)
+    }
+
     pub fn probe(&self, input: &Path) -> Result<MediaInfo> {
         let out = Command::new(&self.ffprobe)
             .args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format"])
@@ -309,6 +350,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let wav = dir.join("dub.wav");
         ff.run(&["-y", "-f", "lavfi", "-i", "sine=f=220:d=1", "-ac", "2", &wav.to_string_lossy()]).unwrap();
+        let pcm = ff.comparison_pcm(&wav, 0, 0.25, 0.5).unwrap();
+        assert!(pcm.len().abs_diff(48_000) <= 96);
+        let stereo = ff.comparison_stereo(&wav, 0, 0.25, 0.5).unwrap();
+        assert!(stereo.len().abs_diff(88_200) <= 192);
+        assert!(pcm.iter().any(|&x| x != 0));
+        assert!(ff.comparison_pcm(&wav, 1, 0.0, 0.5).is_err());
+        assert!(ff.comparison_pcm(&wav, 0, 0.0, 16.0).is_err());
+        assert!(ff.comparison_pcm(&wav, 0, 2.0, 0.5).is_err());
         for ext in ["mp3", "m4a", "wav"] {
             let out = dir.join(format!("musica.{ext}"));
             ff.export_audio(&wav, &out, "por").unwrap();
