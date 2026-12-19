@@ -125,3 +125,14 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   com ajuste automático fica em 23% do caminho até a original; `tune --apply`
   piorou para 12%. O `tune` não é o caminho para a fidelidade; a voz por
   descrição (Qwen3-TTS VoiceDesign) chegou a 0,48 de nota em teste isolado.
+- 19/12/2026 (noite) — Voz por descrição (Qwen3-TTS), medido no Borderlands:
+  a mesma descrição gera uma voz diferente a cada fala (0,33 a 0,57 entre
+  falas), então não serve direto. Caminho que funcionou: inventar a voz uma
+  vez (VoiceDesign, 4,3 GB) e gerar todas as falas a partir dessa voz fixa
+  (Base 0.6B, 2,4 GB): 0,79 a 0,93 entre falas. No vídeo inteiro a
+  proximidade foi de 23% (`pm_santa`) para 42%, mas só com o ajuste
+  automático de voz desligado; com ele ligado cai para 27%. Ainda é teste de
+  bancada (áudio posto no cache à mão), não está no Dub. Revisões 053 (Codex)
+  e 054 (Gemini) recebidas; pendentes: trava por projeto, publicar
+  `voice_dubbed.wav` só após exportar, medir cada fala depois do encaixe,
+  medidor de tom único com confiança, cartão de resumo em português simples.
