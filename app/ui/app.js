@@ -475,6 +475,7 @@ const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStar
 async function loadProject(dir, standalone) {
   try {
     project = await invoke("project_open", { dir });
+    projectScores = {};
   } catch (e) {
     project = null;
     $("#project-card").classList.add("hidden");
@@ -512,6 +513,17 @@ function lineRow(l, review) {
   </div>`;
 }
 
+// Notas de semelhança por personagem (character_id → nota), da última medição.
+// Valem para a última exportação: uma redublagem ou a troca de projeto as apaga.
+let projectScores = {};
+
+function scoreCell(s) {
+  if (!s) return '<span class="muted">—</span>';
+  if (s.closeness == null) return `<span class="muted" title="${esc(s.note || "")}">sem medida</span>`;
+  const tip = `Nota ${s.similarity.toFixed(2)} entre o piso ${(s.floor ?? 0).toFixed(2)} (voz de outra pessoa) e o teto ${s.ceiling.toFixed(2)} (a original contra ela mesma), em ${s.lines} de ${s.total_lines} falas.`;
+  return `<span title="${esc(tip)}">${Math.round(s.closeness * 100)}% do caminho até a original</span>`;
+}
+
 function renderProject() {
   document.dispatchEvent(new Event("ab-project-update"));
   const p = project;
@@ -526,6 +538,7 @@ function renderProject() {
       <td><select data-character-voice="${esc(c.character_id)}">${c.voice_id ? "" : '<option value="" selected>(a dublagem escolhe)</option>'}${voices(c.voice_id)}</select></td>
       <td class="num">${c.lines} · ${c.seconds.toFixed(0)}s</td>
       <td>${c.needs_review ? `<span class="tag-warn">⚠ ${c.needs_review} para revisar</span>` : '<span class="tag-ok">✓ confirmado</span>'}</td>
+      <td class="num">${scoreCell(projectScores[c.character_id])}</td>
     </tr>`
     )
     .join("");
@@ -537,6 +550,29 @@ function renderProject() {
   st.classList.toggle("hidden", !projectDirty);
   if (projectDirty) st.textContent = "Há alterações que mudam o áudio. Clique em Redublar: só as falas afetadas são geradas de novo.";
 }
+
+$("#project-score").addEventListener("click", async () => {
+  if (!project) return;
+  const btn = $("#project-score");
+  const st = $("#project-status");
+  btn.disabled = true;
+  btn.textContent = "Medindo…";
+  try {
+    const scores = await invoke("character_scores", { dir: project.dir });
+    projectScores = Object.fromEntries(scores.map((s) => [s.character_id, s]));
+    renderProject();
+    if (projectDirty) {
+      st.textContent = "A medida vale para a última exportação; as alterações ainda não redubladas não entram nela.";
+      st.classList.remove("hidden");
+    }
+  } catch (e) {
+    st.textContent = String(e);
+    st.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Medir semelhança";
+  }
+});
 
 async function editProject(edit, changesAudio) {
   if (!project) return;

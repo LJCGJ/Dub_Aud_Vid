@@ -19,11 +19,14 @@ pub struct CompareArgs {
     #[arg(long, conflicts_with = "project")]
     embedded: bool,
     /// Pasta da dublagem
-    #[arg(long, requires = "line")]
+    #[arg(long, requires = "alvo")]
     project: Option<PathBuf>,
     /// Número da legenda ou SEG_0007
-    #[arg(long, requires = "project", conflicts_with_all = ["start", "duration"])]
+    #[arg(long, requires = "project", conflicts_with_all = ["start", "duration"], group = "alvo")]
     line: Option<String>,
+    /// Nota de semelhança de cada personagem (todas as falas dele juntas)
+    #[arg(long, requires = "project", conflicts_with_all = ["start", "duration", "voices", "html"], group = "alvo")]
+    characters: bool,
     /// Início em segundos
     #[arg(long)]
     start: Option<f64>,
@@ -93,7 +96,51 @@ globalThis.dubReport = {{isolated:{isolated},hex:""#
     Ok(())
 }
 
+/// Nota por personagem: a voz dublada entre o piso e o teto medidos no vídeo.
+fn run_characters(dir: &Path, json: bool) -> Result<()> {
+    let scores = dub_runtime::scoring::characters(dir)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&scores)?);
+        return Ok(());
+    }
+    let num = |v: Option<f32>| v.map(|x| format!("{x:.2}")).unwrap_or_else(|| "—".into());
+    println!("{:<24} {:<14} {:>7} {:>6} {:>6} {:>6} {:>11}", "Personagem", "Voz", "Falas", "Piso", "Nota", "Teto", "Proximidade");
+    for s in &scores {
+        let floor = match s.floor {
+            Some(v) => format!("{v:.2}"),
+            None if s.ceiling.is_some() => format!("{:.2}*", dub_runtime::scoring::DEFAULT_FLOOR),
+            None => "—".into(),
+        };
+        let close = s.closeness.map(|x| format!("{:.0}%", x * 100.0)).unwrap_or_else(|| "—".into());
+        println!(
+            "{:<24.24} {:<14.14} {:>3}/{:<3} {:>6} {:>6} {:>6} {:>11}",
+            s.name,
+            s.voice_id,
+            s.lines,
+            s.total_lines,
+            floor,
+            num(s.similarity),
+            num(s.ceiling),
+            close
+        );
+        if let Some(note) = &s.note {
+            println!("  {note}");
+        }
+    }
+    println!();
+    println!("Nota: semelhança entre a voz original e a dublada (impressão de voz, −1 a 1).");
+    println!("Teto: a voz original contra ela mesma. Piso: contra os outros personagens do vídeo.");
+    println!("Proximidade: onde a dublagem fica entre o piso (0%) e o teto (100%).");
+    if scores.iter().any(|s| s.floor.is_none() && s.ceiling.is_some()) {
+        println!("* Sem outro personagem no vídeo, o piso é o valor padrão.");
+    }
+    Ok(())
+}
+
 pub fn run(args: CompareArgs) -> Result<()> {
+    if args.characters {
+        return run_characters(args.project.as_deref().context("informe --project")?, args.json);
+    }
     let (a, b, start, duration) = if let Some(dir) = args.project {
         let p = Project::load(&dir)?;
         let line = &p.lines[p.find_line(args.line.as_deref().context("informe --line")?)?];
@@ -188,6 +235,9 @@ mod tests {
         assert!(Cli::try_parse_from(["dub", "video.mp4", "--embedded"]).is_ok());
         assert!(Cli::try_parse_from(["dub", "--project", "p", "--line", "7", "--voices"]).is_ok());
         assert!(Cli::try_parse_from(["dub", "--project", "p"]).is_err());
+        assert!(Cli::try_parse_from(["dub", "--project", "p", "--characters", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["dub", "--project", "p", "--characters", "--line", "7"]).is_err());
+        assert!(Cli::try_parse_from(["dub", "--characters"]).is_err());
         assert!(Cli::try_parse_from(["dub", "a.wav"]).is_err());
         assert!(Cli::try_parse_from(["dub", "--project", "p", "--line", "7", "--start", "1"]).is_err());
     }

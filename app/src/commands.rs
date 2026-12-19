@@ -409,6 +409,14 @@ pub fn project_edit(dir: PathBuf, edit: ProjectEdit) -> CmdResult<ProjectView> {
     run().map_err(|e| format!("{e:#}"))
 }
 
+/// Nota de semelhança de cada personagem (voz original × dublada).
+#[tauri::command]
+pub async fn character_scores(dir: PathBuf) -> CmdResult<Vec<dub_runtime::scoring::CharacterScore>> {
+    tauri::async_runtime::spawn_blocking(move || dub_runtime::scoring::characters(&dir).map_err(|e| format!("{e:#}")))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn tuning_preview(dir: PathBuf, character: String, reset: bool) -> CmdResult<dub_runtime::tuning::Preview> {
     tauri::async_runtime::spawn_blocking(move || {

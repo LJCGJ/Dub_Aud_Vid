@@ -28,6 +28,25 @@ O terminal mostra a F0 mediana do núcleo do Dub, RMS, pico, brilho e diferença
 
 O HTML funciona offline em um navegador com JavaScript, traz o mesmo analisador do desktop e **contém os dois trechos de áudio**. Escolha um nome de arquivo novo. Os gráficos usam a mesma escala. HNR, harmônicos e formantes são estimativas. Prefira uma vogal sustentada para comparar ressonâncias. Nenhum índice indica uma porcentagem de identidade vocal.
 
+## Nota de semelhança por personagem
+
+```powershell
+dub compare --project "dub_work/cena" --characters
+dub compare --project "dub_work/cena" --characters --json
+```
+
+No desktop, o botão **Medir semelhança** em *Personagens e falas* preenche a coluna *Semelhança*.
+
+A nota junta todas as falas confirmadas do personagem (uma fala de poucos segundos oscila demais para servir de medida) e compara a voz original isolada com a trilha da voz dublada do projeto, já com os efeitos. Leva alguns segundos e não usa o separador. Três números dão a escala:
+
+- **Nota:** semelhança entre a voz original e a dublada (cosseno das impressões de voz do WeSpeaker, de −1 a 1).
+- **Teto:** a voz original contra ela mesma (metade das falas contra a outra metade). É o máximo alcançável naquele vídeo.
+- **Piso:** a voz original contra a dos outros personagens do vídeo. Sem outro personagem, vale 0, marcado com `*`.
+
+A **proximidade** é onde a nota cai entre o piso (0%) e o teto (100%). É uma posição nessa escala, não uma porcentagem de identidade vocal. Pede pelo menos 4 segundos de voz confirmada; abaixo disso a medida fica vazia, com o motivo. Vale para a última (re)dublagem: edições ainda não redubladas não entram.
+
+Referência medida em 19/12/2026 (um personagem masculino, Borderlands, voz `pm_santa` com o ajuste automático): nota 0,21, teto 0,94, proximidade 23%. Depois de `tune --apply` no mesmo projeto: nota 0,12, proximidade 12%.
+
 ## Como o ajuste afeta o projeto
 
 A comparação escuta a última exportação. A sugestão usa como referência o áudio de voz do projeto e a síntese bruta em cache, antes do ajuste automático. Por isso o perfil é absoluto e substitui a correção automática daquele personagem. Se a separação ficou desligada, a música pode influenciar a sugestão.

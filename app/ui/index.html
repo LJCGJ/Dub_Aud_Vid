@@ -137,6 +137,7 @@
             <p id="project-title" class="muted"></p>
           </div>
           <div class="actions row">
+            <button id="project-score" class="btn small" title="Compara a voz original de cada personagem com a dublada">Medir semelhança</button>
             <button id="project-add" class="btn small">Novo personagem</button>
             <button id="project-redub" class="btn primary">Redublar</button>
             <button id="project-close" class="btn ghost small hidden">Fechar</button>
@@ -144,7 +145,7 @@
         </div>
         <p id="project-hint" class="muted">Trocar o nome não refaz áudio. Trocar a voz refaz só as falas daquele personagem; corrigir ou reescrever uma fala refaz só ela.</p>
         <table class="cast">
-          <thead><tr><th>Personagem</th><th>Voz em português</th><th>Falas</th><th>Identificação</th></tr></thead>
+          <thead><tr><th>Personagem</th><th>Voz em português</th><th>Falas</th><th>Identificação</th><th>Semelhança</th></tr></thead>
           <tbody id="project-cast"></tbody>
         </table>
         <div id="project-review-box" class="hidden">

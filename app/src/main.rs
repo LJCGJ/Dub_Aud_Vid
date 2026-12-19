@@ -50,6 +50,7 @@ fn main() {
             commands::voices_available,
             commands::project_open,
             commands::project_edit,
+            commands::character_scores,
             commands::tuning_preview,
             commands::project_redub,
         ])

@@ -114,3 +114,14 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   núcleos, o pior caso, e o Alto nem roda em máquina assim. O CI do Linux
   ganhou alternativas para o ffmpeg (o BtbN responde 404 enquanto recria a
   release diária).
+- 19/12/2026 — O dono publicou no `main` o comparador de áudio e o ajuste
+  vocal (`dub compare`, `dub project tune`, aba "Comparar áudio"), escritos
+  com o ChatGPT. O Claude corrigiu o lint e testou num projeto real. Decisão
+  do dono: o comparador é a régua de um ciclo automático — o Dub testa opções
+  de voz, mede contra a original e fica com a mais parecida, sem ajuste
+  manual; depois a nota é mostrada ao usuário. Primeira peça entregue:
+  `dub compare --project P --characters` e o botão "Medir semelhança" (nota
+  por personagem com teto e piso medidos no vídeo). Linha de base: `pm_santa`
+  com ajuste automático fica em 23% do caminho até a original; `tune --apply`
+  piorou para 12%. O `tune` não é o caminho para a fidelidade; a voz por
+  descrição (Qwen3-TTS VoiceDesign) chegou a 0,48 de nota em teste isolado.

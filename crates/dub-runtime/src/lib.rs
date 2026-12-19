@@ -15,6 +15,7 @@ pub mod level_models;
 pub mod project;
 pub mod quality;
 pub mod recommend;
+pub mod scoring;
 pub mod tuning;
 pub mod voices;
 
