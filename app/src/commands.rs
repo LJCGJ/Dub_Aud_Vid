@@ -354,11 +354,7 @@ fn project_view(p: &dub_runtime::Project) -> ProjectView {
     ProjectView {
         dir: p.dir.clone(),
         title: p.meta.title.clone(),
-        original: if p.video().is_file() {
-            p.video()
-        } else {
-            p.audio_hq().filter(|f| f.is_file()).unwrap_or_else(|| p.audio())
-        },
+        original: if p.video().is_file() { p.video() } else { p.audio_hq().filter(|f| f.is_file()).unwrap_or_else(|| p.audio()) },
         output: p.meta.output.clone(),
         characters: p.summaries(),
         lines: p

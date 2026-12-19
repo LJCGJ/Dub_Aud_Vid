@@ -209,7 +209,10 @@ pub fn run(args: ProjectArgs) -> Result<()> {
                 }
                 println!(
                     "Tom {:+.2} semitons · graves {:+.2} dB · inclinação {:+.2} · velocidade {:+.1}% (sujeita ao encaixe)",
-                    t.semitones, t.bass_db, t.tilt, (t.speed - 1.0) * 100.0
+                    t.semitones,
+                    t.bass_db,
+                    t.tilt,
+                    (t.speed - 1.0) * 100.0
                 );
                 if !preview.separated {
                     eprintln!("A referência contém o fundo da cena. Confira a sugestão.");

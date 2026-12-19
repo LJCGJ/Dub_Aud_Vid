@@ -118,9 +118,8 @@ pub(crate) fn apply(p: &mut Project, change: &Change) -> Result<PathBuf> {
     p.characters[index].tuning = change.profile;
     let old = p.meta.output.as_ref().context("O projeto ainda não tem saída.")?;
     let stem = old.file_stem().context("Nome de saída inválido")?.to_string_lossy();
-    let stem: &str = stem.rsplit_once(".ajuste-")
-        .filter(|(_, suffix)| suffix.parse::<u32>().is_ok())
-        .map_or(stem.as_ref(), |(base, _)| base);
+    let stem: &str =
+        stem.rsplit_once(".ajuste-").filter(|(_, suffix)| suffix.parse::<u32>().is_ok()).map_or(stem.as_ref(), |(base, _)| base);
     let ext = old.extension().context("Saída sem extensão")?.to_string_lossy();
     for n in 1..=9999 {
         let path = old.with_file_name(format!("{stem}.ajuste-{n}.{ext}"));

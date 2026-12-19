@@ -4,7 +4,7 @@ use std::path::Path;
 
 /// PCM s16le mono devolvido por Ffmpeg::comparison_pcm.
 pub fn mono(bytes: &[u8]) -> dub_core::AudioBuffer {
-    let samples = bytes.chunks_exact(2).map(|v| i16::from_le_bytes([v[0], v[1]]) as f32 / 32768.0).collect();
+    let samples = bytes.as_chunks::<2>().0.iter().map(|v| i16::from_le_bytes(*v) as f32 / 32768.0).collect();
     dub_core::AudioBuffer::new(48_000, samples)
 }
 
@@ -16,7 +16,7 @@ pub fn voices(_: &Path, _: &Path, _: u8, _: f64, _: f64) -> Result<Vec<u8>> {
 #[cfg(any(feature = "native", test))]
 fn channels(pcm: &[u8]) -> [Vec<f32>; 2] {
     let mut mix = [Vec::with_capacity(pcm.len() / 4), Vec::with_capacity(pcm.len() / 4)];
-    for sample in pcm.chunks_exact(4) {
+    for sample in pcm.as_chunks::<4>().0 {
         mix[0].push(i16::from_le_bytes([sample[0], sample[1]]) as f32 / 32768.0);
         mix[1].push(i16::from_le_bytes([sample[2], sample[3]]) as f32 / 32768.0);
     }

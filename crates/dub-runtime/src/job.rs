@@ -492,8 +492,10 @@ pub fn redub_with_change(
     on_event(JobEvent::Status { message: "gerando vídeo final".into() });
     let video = project.video();
     let input = VideoInput::open(&video.to_string_lossy(), &project.dir).context("abrir vídeo do projeto")?;
-    let mut out_path =
-        adjusted.or_else(|| req.output.clone()).or_else(|| project.meta.output.clone()).unwrap_or_else(|| input.default_output(&orig.target_lang));
+    let mut out_path = adjusted
+        .or_else(|| req.output.clone())
+        .or_else(|| project.meta.output.clone())
+        .unwrap_or_else(|| input.default_output(&orig.target_lang));
     if out_path.extension().is_none() {
         out_path.set_extension("mp4");
     }

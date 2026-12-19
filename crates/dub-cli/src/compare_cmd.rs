@@ -105,7 +105,8 @@ pub fn run(args: CompareArgs) -> Result<()> {
         if line.pending_audio {
             eprintln!("A exportação ainda não inclui as edições pendentes.");
         }
-        let input = if p.video().is_file() { p.video() } else { p.audio_hq().filter(|f| f.is_file()).unwrap_or_else(|| p.audio()) };
+        let input =
+            if p.video().is_file() { p.video() } else { p.audio_hq().filter(|f| f.is_file()).unwrap_or_else(|| p.audio()) };
         (input, p.meta.output.context("projeto sem exportação")?, s.start, s.duration().clamp(0.05, 15.0))
     } else {
         let input = args.original.context("informe o original")?;
@@ -131,9 +132,7 @@ pub fn run(args: CompareArgs) -> Result<()> {
         3 => Some("Falha no WeSpeaker"),
         _ => None,
     };
-    let read = |data: &[u8]| {
-        AudioBuffer::new(48_000, data.chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect())
-    };
+    let read = |data: &[u8]| AudioBuffer::new(48_000, data.as_chunks::<4>().0.iter().map(|x| f32::from_le_bytes(*x)).collect());
     let (x, y) = bytes[8..].split_at((bytes.len() - 8) / 2);
     let (left, right) = (read(x), read(y));
     let seconds = left.duration();
@@ -143,10 +142,13 @@ pub fn run(args: CompareArgs) -> Result<()> {
         eprintln!("Relatório com áudio incorporado: {}", path.display());
     }
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-            "start": start, "seconds": seconds, "isolated": args.voices, "original": a, "dubbed": b,
-            "speaker_cosine": cosine, "warning": reason
-        }))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "start": start, "seconds": seconds, "isolated": args.voices, "original": a, "dubbed": b,
+                "speaker_cosine": cosine, "warning": reason
+            }))?
+        );
     } else {
         println!("Início {start:.3} s · {seconds:.3} s em comum");
         println!("{:<22} {:>10} {:>10} {:>10}", "Medida", "Original", "Dublado", "B − A");

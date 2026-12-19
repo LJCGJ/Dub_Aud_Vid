@@ -444,7 +444,8 @@ impl Project {
             .map(|l| {
                 let mut s = l.segment.clone();
                 s.speaker = l.character_id.clone().map(Speaker);
-                s.tuning = self.characters.iter().find(|c| Some(&c.character_id) == l.character_id.as_ref()).and_then(|c| c.tuning);
+                s.tuning =
+                    self.characters.iter().find(|c| Some(&c.character_id) == l.character_id.as_ref()).and_then(|c| c.tuning);
                 s.dubbed_wav = None;
                 s
             })
@@ -541,9 +542,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut p = sample(dir.path());
         let tone = |hz: f32| {
-            let samples = (0..32_000)
-                .map(|i| 0.3 * (std::f32::consts::TAU * hz * i as f32 / 16_000.0).sin())
-                .collect();
+            let samples = (0..32_000).map(|i| 0.3 * (std::f32::consts::TAU * hz * i as f32 / 16_000.0).sin()).collect();
             dub_core::AudioBuffer::new(16_000, samples)
         };
         std::fs::create_dir_all(p.audio_cache()).unwrap();
