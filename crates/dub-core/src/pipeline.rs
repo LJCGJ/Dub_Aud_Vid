@@ -419,6 +419,16 @@ impl Pipeline {
             s.source_text = clean_caption_text(&s.source_text);
         }
         segments.retain(|s| !s.source_text.trim().is_empty() && s.end > s.start);
+        // O reconhecimento às vezes marca o início de uma fala muitos segundos
+        // antes de a voz começar. Com a voz isolada em mãos, cada trecho vai
+        // para onde há voz antes de juntar frases: um trecho esticado assim
+        // não cabia na junção e a frase saía cortada em duas, com a primeira
+        // metade dublada fora de hora.
+        if background_path.is_some() && self.engines.separator.is_some() && self.config.separate && self.config.align_to_voice {
+            if let Ok(voice) = AudioBuffer::read_wav(&voice_path) {
+                snap_to_voice(&mut segments, &voice);
+            }
+        }
         // Frases cortadas no meio pela legenda viram uma só antes da tradução.
         let before_merge = segments.len();
         segments = merge_fragments(segments, self.config.max_segment_secs.max(2.0));
@@ -1045,13 +1055,19 @@ fn slice(a: &AudioBuffer, start: f64, end: f64) -> AudioBuffer {
     AudioBuffer::new(a.sample_rate, a.samples[i0..i1].to_vec())
 }
 
+/// O mais devagar que a síntese é pedida para preencher a fala original.
+pub const MIN_SPEED: f32 = 0.9;
+
 /// Estimativa grosseira: português tem ~20% mais caracteres que inglês para o
-/// mesmo conteúdo; se o texto-alvo cresceu mais que isso, pede fala mais rápida.
+/// mesmo conteúdo; se o texto-alvo cresceu mais que isso, pede fala mais
+/// rápida. Se encolheu, pede um pouco mais devagar: a dublagem que acaba bem
+/// antes da boca parar de mexer parece fora de sincronia. O ritmo vem da
+/// própria síntese, não de esticar o áudio depois.
 fn estimate_speed(source: &str, target: &str, cfg: &TimingConfig) -> f32 {
     let s = source.chars().count().max(1) as f32;
     let t = target.chars().count().max(1) as f32;
     let ratio = t / (s * 1.2);
-    ratio.clamp(1.0, cfg.max_speed)
+    ratio.clamp(MIN_SPEED, cfg.max_speed.max(MIN_SPEED))
 }
 
 /// Caracteres da tradução por segundo de janela do trecho.
@@ -1165,14 +1181,33 @@ pub fn snap_to_voice(segments: &mut [Segment], voice: &AudioBuffer) -> usize {
         if b <= a + 2 {
             continue;
         }
+        // Trecho longo que não fecha a frase e não tem voz antes do seu fim:
+        // o reconhecimento esticou a marca para trás e a fala está colada no
+        // trecho seguinte. Encosta nele, para a frase ser juntada de novo em
+        // vez de ser dublada no vazio.
+        let open = !matches!(segments[i].source_text.trim_end().chars().last(), Some('.' | '!' | '?' | '…'));
+        let stretched_back = open && end - start > 2.0 && next_start - end <= 0.5;
         let peak = rms[a..=b].iter().cloned().fold(0.0f32, f32::max);
         if peak < 0.02 {
-            continue; // sem voz audível: deixa como está
+            if stretched_back {
+                segments[i].start = end - 0.3;
+                moved += 1;
+            }
+            continue; // sem voz audível: o resto fica como está
         }
         let thr = (peak * 0.15).max(0.012);
         // Início: primeiro quadro acima do limiar entre (start − 0,6 s) e (start + 1,2 s).
+        // Sem voz nesse começo, a marca veio adiantada: vale o primeiro quadro
+        // com voz do trecho inteiro, por mais tarde que seja.
         let s_hi = idx_of((start + 1.2).min(end));
-        let new_start = (a..=s_hi).find(|&k| rms[k] > thr).map(t_of).unwrap_or(start);
+        let last_start = idx_of((end - 0.3).max(start));
+        let found = (a..=s_hi).find(|&k| rms[k] > thr).or_else(|| (s_hi..=last_start.max(s_hi)).find(|&k| rms[k] > thr));
+        if found.is_none() && stretched_back {
+            segments[i].start = end - 0.3;
+            moved += 1;
+            continue;
+        }
+        let new_start = found.map(t_of).unwrap_or(start);
         // Fim: último quadro acima do limiar entre (end − 1,5 s) e (end + 0,6 s).
         let e_lo = idx_of((end - 1.5).max(new_start + 0.3));
         let new_end = (e_lo..=b).rev().find(|&k| rms[k] > thr).map(|k| t_of(k + 1)).unwrap_or(end);
@@ -1455,7 +1490,7 @@ pub fn estimate_genders(segments: &mut [Segment], voice: &AudioBuffer) {
     // não há dúvida.
     let by_timbre: HashMap<String, f32> =
         segments.iter().filter_map(|s| Some((s.speaker.as_ref()?.0.clone(), s.voice_gender?))).collect();
-    let by_floor: HashMap<String, crate::Gender> = pooled
+    let mut by_floor: HashMap<String, crate::Gender> = pooled
         .into_iter()
         .filter(|(_, v)| v.len() >= 20)
         .map(|(k, mut v)| {
@@ -1465,6 +1500,11 @@ pub fn estimate_genders(segments: &mut [Segment], voice: &AudioBuffer) {
             (k, gender)
         })
         .collect();
+    // Falante com timbre medido mas sem tom suficiente (falas curtas, voz
+    // rouca): o timbre decide sozinho, em vez de cair no palpite por trecho.
+    for (k, t) in &by_timbre {
+        by_floor.entry(k.clone()).or_insert(if *t < 0.0 { crate::Gender::Male } else { crate::Gender::Female });
+    }
     // Tom por falante (mediana), para a voz não oscilar trecho a trecho.
     let mut spk_f0: HashMap<String, Vec<f32>> = HashMap::new();
     for (s, f0) in segments.iter().zip(&per_seg) {
@@ -1582,6 +1622,57 @@ mod tests {
         assert_eq!(natural_voice_fit(&dub(155.0), &dub(154.0), Some(Male)).pitch, 1.0);
         // O ajuste manual (`tune`) continua com a faixa inteira.
         assert!((st(voice_fit(&dub(262.0), &dub(164.0))) - 4.0).abs() < 0.02);
+    }
+
+    #[test]
+    fn a_marca_adiantada_vai_para_onde_a_voz_comeca() {
+        // O reconhecimento marcou 2,0–14,0 s, mas a voz só existe de 12,0 a 13,5 s.
+        let sr = 16_000u32;
+        let mut samples = vec![0.0f32; sr as usize * 16];
+        let mut seed = 3u32;
+        for v in samples.iter_mut().take((sr as f64 * 13.5) as usize).skip(sr as usize * 12) {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *v = ((seed >> 9) as f32 / (1u32 << 23) as f32 - 1.0) * 0.3;
+        }
+        let mut segs = vec![Segment::new(0, 2.0, 14.0, "I heard you")];
+        snap_to_voice(&mut segs, &AudioBuffer::new(sr, samples));
+        assert!((segs[0].start - 12.0).abs() < 0.06, "start {}", segs[0].start);
+        assert!((segs[0].end - 13.5).abs() < 0.06, "end {}", segs[0].end);
+    }
+
+    #[test]
+    fn pedaco_de_frase_sem_voz_na_janela_encosta_no_trecho_seguinte() {
+        // "I heard you" marcado de 2,0 a 14,0 s sem voz nenhuma ali; a frase
+        // continua em 14,0 s, onde a voz está.
+        let sr = 16_000u32;
+        let mut samples = vec![0.0f32; sr as usize * 18];
+        let mut seed = 5u32;
+        for v in samples.iter_mut().take(sr as usize * 16).skip(sr as usize * 14) {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *v = ((seed >> 9) as f32 / (1u32 << 23) as f32 - 1.0) * 0.3;
+        }
+        let voice = AudioBuffer::new(sr, samples);
+        let mut segs = vec![Segment::new(0, 2.0, 14.0, "I heard you"), Segment::new(1, 14.0, 16.0, "guys talking last night.")];
+        snap_to_voice(&mut segs, &voice);
+        assert!((segs[0].start - 13.7).abs() < 1e-6, "start {}", segs[0].start);
+        let joined = merge_fragments(segs, 8.0);
+        assert_eq!(joined.len(), 1);
+        assert_eq!(joined[0].source_text, "I heard you guys talking last night.");
+        // Frase fechada sem voz na janela não é mexida (pode ser fala baixa demais).
+        let mut closed = vec![Segment::new(0, 2.0, 10.0, "Thanks."), Segment::new(1, 14.0, 16.0, "Next.")];
+        snap_to_voice(&mut closed, &voice);
+        assert_eq!(closed[0].start, 2.0);
+    }
+
+    #[test]
+    fn fala_que_encolheu_na_traducao_e_pedida_mais_devagar() {
+        let cfg = TimingConfig::default();
+        // Mesmo tamanho relativo: ritmo normal dentro da faixa.
+        assert!((estimate_speed("a".repeat(40).as_str(), "b".repeat(48).as_str(), &cfg) - 1.0).abs() < 1e-6);
+        // Tradução bem mais curta: mais devagar, mas só até o limite.
+        assert_eq!(estimate_speed("a".repeat(60).as_str(), "b".repeat(30).as_str(), &cfg), MIN_SPEED);
+        // Tradução mais longa: mais rápido, até o máximo configurado.
+        assert_eq!(estimate_speed("a".repeat(20).as_str(), "b".repeat(80).as_str(), &cfg), cfg.max_speed);
     }
 
     #[test]

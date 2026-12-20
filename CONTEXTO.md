@@ -176,3 +176,16 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   no máximo 2 semitons na do seu; no Borderlands o ajuste já era ~0. Também:
   concordância da primeira pessoa com o gênero de quem fala ("obrigado/a",
   "estou assustado/a"); a quem a fala se dirige continua como o tradutor deixa.
+- 20/12/2026 (noite) — O dono achou o áudio do teste de quatro personagens
+  fora de sincronia. Medido: a trilha inteira não está deslocada (fundo a
+  0 ms do original). O que havia: (1) uma fala dublada 12 s antes da hora —
+  o reconhecimento esticou "I heard you" para trás e cortou a frase em duas;
+  agora o trecho sem voz na própria janela encosta no seguinte e a frase é
+  juntada antes de traduzir; (2) falas dubladas que acabam bem antes da
+  original; a síntese passa a ser pedida até 10% mais devagar quando a
+  tradução encolhe (ajuda pouco: no Borderlands 10 de 21 falas ainda acabam
+  mais de 0,5 s antes); (3) personagem sem tom medido caía em gênero por
+  palpite — agora o timbre decide. Script de medida: começo e fim de cada
+  fala dublada contra a voz original (por ora fora do repositório).
+  Pendente: fala de 1:10–1:33 não reconhecida; preencher a duração da fala
+  original (pausas internas); concordância de quem ouve.
