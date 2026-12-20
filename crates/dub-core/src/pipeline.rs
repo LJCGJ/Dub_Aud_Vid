@@ -1418,12 +1418,20 @@ pub fn estimate_genders(segments: &mut [Segment], voice: &AudioBuffer) {
             pooled.entry(spk.0.clone()).or_default().extend_from_slice(f);
         }
     }
+    // Quando a identificação de falantes mediu o timbre do falante inteiro,
+    // é ele que decide: o tom engana com vozes exaltadas (um homem gritando
+    // fala tão agudo quanto uma mulher). O tom só se impõe nos extremos, onde
+    // não há dúvida.
+    let by_timbre: HashMap<String, f32> =
+        segments.iter().filter_map(|s| Some((s.speaker.as_ref()?.0.clone(), s.voice_gender?))).collect();
     let by_floor: HashMap<String, crate::Gender> = pooled
         .into_iter()
         .filter(|(_, v)| v.len() >= 20)
         .map(|(k, mut v)| {
             v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            (k, crate::Gender::from_low_f0(v[v.len() / 10]))
+            let floor = v[v.len() / 10];
+            let gender = gender_from(floor, by_timbre.get(&k).copied());
+            (k, gender)
         })
         .collect();
     // Tom por falante (mediana), para a voz não oscilar trecho a trecho.
@@ -1460,6 +1468,20 @@ pub fn estimate_genders(segments: &mut [Segment], voice: &AudioBuffer) {
             (_, Some(f0)) => Some(crate::Gender::from_f0(*f0)),
             _ => global,
         };
+    }
+}
+
+/// Gênero de um falante a partir do piso do tom e, quando existe, da leitura
+/// do timbre (negativo masculino, positivo feminino).
+pub fn gender_from(pitch_floor_hz: f32, timbre: Option<f32>) -> crate::Gender {
+    // Piso abaixo de 105 Hz só voz masculina alcança; acima de 240 Hz, só
+    // feminina ou infantil.
+    match timbre {
+        Some(_) if pitch_floor_hz < 105.0 => crate::Gender::Male,
+        Some(_) if pitch_floor_hz > 240.0 => crate::Gender::Female,
+        Some(t) if t < 0.0 => crate::Gender::Male,
+        Some(_) => crate::Gender::Female,
+        None => crate::Gender::from_low_f0(pitch_floor_hz),
     }
 }
 
@@ -1669,6 +1691,19 @@ mod tests {
         fn fingerprint(&self, seg: &Segment) -> Option<String> {
             Some(format!("cast|{}|rev{}", self.voice(seg), self.revision.load(Ordering::Relaxed)))
         }
+    }
+
+    #[test]
+    fn o_timbre_decide_o_genero_e_o_tom_so_nos_extremos() {
+        use crate::Gender::{Female, Male};
+        // Homem exaltado: piso do tom em 157 Hz (feminino pelo tom), timbre masculino.
+        assert_eq!(gender_from(157.0, Some(-0.02)), Male);
+        assert_eq!(gender_from(157.0, None), Female);
+        // Mulher de voz grave: timbre feminino vence o piso em 135 Hz.
+        assert_eq!(gender_from(135.0, Some(0.09)), Female);
+        // Extremos: o tom se impõe a uma leitura de timbre trocada.
+        assert_eq!(gender_from(95.0, Some(0.03)), Male);
+        assert_eq!(gender_from(260.0, Some(-0.03)), Female);
     }
 
     #[test]

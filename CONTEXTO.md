@@ -150,3 +150,17 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   leigo no `dub compare` (um medidor só, no núcleo). Pendente: o cartão de tom
   na aba do app (ainda usa o medidor em JavaScript), a segunda YIN de
   `audio.rs`, e a nota de semelhança com mais de um personagem.
+- 20/12/2026 (tarde) — Segundo teste fixo: 130 s de "Tears of Steel" (Blender
+  Foundation, CC-BY), com uma mulher e três homens. Mostrou o que o Borderlands
+  escondia: homem exaltado com voz feminina, tradução em português de
+  Portugal, gênero errado no texto ("assustada" para um homem), frase cortada
+  entre personagens, trecho sem reconhecimento (1:10–1:33) e 9 de 16 falas
+  sem certeza do falante. Meta confirmada pelo dono: voz de mulher sai mulher,
+  voz de homem sai homem, troca automática a cada fala (exemplo dele: Lúcia e
+  Jason no GTA 6), com o máximo de semelhança possível. Feito: gênero pelo
+  timbre (eixo no espaço do WeSpeaker, 40 pessoas reais do LibriSpeech + 54
+  vozes do Kokoro; 38/40 deixando uma de fora). No teste, os quatro
+  personagens saíram com o gênero certo e o Borderlands não mudou. Eixo só
+  com vozes sintéticas não serve (35/40 em pessoas reais). Próximos:
+  tradução brasileira com concordância, não cortar frase na troca de
+  falante, mais vozes em português.

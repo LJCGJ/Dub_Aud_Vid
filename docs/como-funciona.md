@@ -131,6 +131,16 @@ parágrafo seguinte). Só sem identificação de falantes a decisão é por trec
 abaixo de 165 Hz masculino, acima feminino. O modelo Kokoro
 (197 MB) é baixado junto com os modelos de qualquer nível.
 
+**Gênero pelo timbre da voz.** Com a identificação de falantes ligada, o
+gênero de cada personagem vem da impressão de voz dele inteira (todas as falas
+juntas), projetada num eixo masculino–feminino calculado com 40 pessoas reais
+e as 54 vozes do Kokoro. O tom sozinho engana: um homem exaltado fala tão
+agudo quanto uma mulher, e recebia voz feminina. O tom só se impõe nos
+extremos (piso abaixo de 105 Hz ou acima de 240 Hz). Leitura perto de zero
+gera um aviso de gênero incerto. Deixando uma pessoa de fora, o eixo acerta 38
+de 40 vozes reais: não é infalível, e a tela de personagens permite trocar a
+voz. Sem identificação de falantes vale a regra antiga, a seguir.
+
 **Gênero pelo piso do tom.** A voz masculina ou feminina de cada falante é
 decidida pelo 10º percentil do tom de todas as falas dele, não pela mediana:
 um homem contando uma história sobe a mediana para 150–170 Hz, em cima do

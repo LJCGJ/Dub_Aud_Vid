@@ -389,6 +389,25 @@ impl Diarizer for SpeakerDiarizer {
         for (s, a) in segments.iter_mut().zip(&assigned) {
             s.speaker = a.map(name);
         }
+        // Gênero pelo timbre: a impressão de voz do falante inteiro (média das
+        // falas medidas, pesada pela duração) projetada no eixo masculino–feminino.
+        for k in 0..n_speakers {
+            let mut pooled = vec![0.0f32; embs[0].len()];
+            for ((e, d), dur) in embs.iter().zip(&decisions).zip(&durations) {
+                if d.speaker == k {
+                    pooled.iter_mut().zip(e).for_each(|(p, x)| *p += x * *dur as f32);
+                }
+            }
+            let Some(score) = crate::gender_axis::score(&pooled) else { continue };
+            if score.abs() < crate::gender_axis::MARGIN {
+                warn!(falante = %name(k).0, leitura = %format!("{score:+.2}"), "gênero do falante incerto pelo timbre: confira a voz escolhida");
+            }
+            for (s, a) in segments.iter_mut().zip(&assigned) {
+                if *a == Some(k) {
+                    s.voice_gender = Some(score);
+                }
+            }
+        }
         let count = |st: SpeakerStatus| segments.iter().filter(|s| s.speaker_status == Some(st)).count();
         info!(
             falantes = n_speakers,

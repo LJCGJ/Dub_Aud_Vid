@@ -131,6 +131,12 @@ pub struct Segment {
     /// Gênero estimado da voz original (para escolher a voz da dublagem).
     #[serde(default)]
     pub gender: Option<Gender>,
+    /// Leitura do gênero pelo timbre da voz do falante inteiro, quando a
+    /// identificação de falantes a mede: negativo masculino, positivo
+    /// feminino, perto de zero incerto. Vale mais que o tom, que engana com
+    /// vozes exaltadas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_gender: Option<f32>,
     /// Tom mediano (Hz) da voz original neste trecho (ou do falante).
     #[serde(default)]
     pub f0_hz: Option<f32>,
@@ -169,6 +175,7 @@ impl Segment {
             speaker_status: None,
             speaker_similarity: None,
             gender: None,
+            voice_gender: None,
             f0_hz: None,
             brightness: None,
             overlapped: false,

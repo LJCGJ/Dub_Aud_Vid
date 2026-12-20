@@ -45,6 +45,8 @@ mod kokoro_vocab;
 pub use kokoro::KokoroSynthesizer;
 
 #[cfg(feature = "diarize")]
+pub mod gender_axis;
+#[cfg(feature = "diarize")]
 pub mod speaker;
 #[cfg(feature = "diarize")]
 pub use speaker::SpeakerDiarizer;
