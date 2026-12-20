@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 pub const PROJECT_FILE: &str = "project.json";
 pub const CHARACTERS_FILE: &str = "characters.json";
 pub const SEGMENTS_FILE: &str = "segments.json";
+pub const LOCK_FILE: &str = "project.lock";
 pub const AUDIO_CACHE_DIR: &str = "audio_cache";
 /// Versão do formato dos arquivos do projeto.
 pub const FORMAT_VERSION: u32 = 1;
@@ -92,8 +93,33 @@ pub struct Line {
     pub reviewed: bool,
     #[serde(default)]
     pub pending_audio: bool,
+    /// Onde a fala dublada termina na trilha da última (re)dublagem, depois do
+    /// encaixe no tempo. Ausente em projetos antigos e em falas não dubladas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dub_end: Option<f64>,
     #[serde(flatten)]
     pub segment: Segment,
+}
+
+/// Trava do projeto entre processos: a CLI e o app não gravam na mesma pasta
+/// ao mesmo tempo. Vale enquanto o valor existir; o sistema a solta sozinho se
+/// o programa cair.
+#[derive(Debug)]
+pub struct ProjectLock(#[allow(dead_code)] std::fs::File);
+
+impl ProjectLock {
+    pub fn acquire(dir: &Path) -> Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let path = dir.join(LOCK_FILE);
+        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self(file)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                bail!("Este projeto está em uso por outro Dub (CLI ou app). Espere terminar e tente de novo.")
+            }
+            Err(std::fs::TryLockError::Error(e)) => Err(e).with_context(|| format!("travar {}", path.display())),
+        }
+    }
 }
 
 impl Line {
@@ -256,6 +282,7 @@ impl Project {
                 character_id,
                 reviewed: false,
                 pending_audio: false,
+                dub_end: None,
                 segment: s.clone(),
             });
         }
@@ -467,6 +494,13 @@ impl Project {
                 l.segment.audio_hash = s.audio_hash.clone();
                 l.pending_audio = false;
             }
+        }
+    }
+
+    /// Registra onde cada fala dublada terminou na trilha desta dublagem.
+    pub fn record_placement(&mut self, dub_ends: &[(usize, f64)]) {
+        for l in &mut self.lines {
+            l.dub_end = dub_ends.iter().find(|(i, _)| *i == l.segment.index).map(|(_, end)| *end);
         }
     }
 }
@@ -758,5 +792,15 @@ mod tests {
         let stored: ProjectMeta = read(&moved.join(PROJECT_FILE)).unwrap();
         assert_eq!(stored.output, Some(std::fs::canonicalize(root.path()).unwrap().join("externo.mp4")));
         assert_eq!(Project::load(&moved).unwrap().meta.output, stored.output);
+    }
+
+    #[test]
+    fn dois_processos_nao_travam_o_mesmo_projeto() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = ProjectLock::acquire(dir.path()).unwrap();
+        let err = ProjectLock::acquire(dir.path()).unwrap_err().to_string();
+        assert!(err.contains("em uso por outro Dub"), "{err}");
+        drop(first);
+        assert!(ProjectLock::acquire(dir.path()).is_ok());
     }
 }

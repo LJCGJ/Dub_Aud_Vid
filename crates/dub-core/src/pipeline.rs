@@ -268,6 +268,12 @@ pub struct Prepared {
 }
 
 /// Saída do pipeline.
+/// Trilha só com a voz dublada, como a mixagem a deixa: provisória até o
+/// projeto ser gravado.
+pub const VOICE_TRACK_PENDING: &str = "voice_dubbed.next.wav";
+/// A mesma trilha depois de publicada junto com o projeto.
+pub const VOICE_TRACK: &str = "voice_dubbed.wav";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DubOutput {
     /// Trilha final (voz dublada + fundo), pronta para remux.
@@ -285,6 +291,10 @@ pub struct DubOutput {
     /// assinatura do áudio): é o que um projeto guarda para redublar depois.
     #[serde(default)]
     pub project_segments: Vec<Segment>,
+    /// Onde cada fala dublada termina de verdade na trilha (índice da fala,
+    /// segundos), depois do encaixe: pode passar do fim da fala original.
+    #[serde(default)]
+    pub dub_ends: Vec<(usize, f64)>,
     /// Trilhas de onde a dublagem partiu (ver [`Prepared`]).
     #[serde(default)]
     pub voice_path: PathBuf,
@@ -840,6 +850,7 @@ impl Pipeline {
         // ducking seguir a voz e não a marcação do whisper.
         let mut speech_windows: Vec<(f64, f64)> = Vec::new();
         let mut sung_windows: Vec<(f64, f64)> = Vec::new();
+        let mut dub_ends: Vec<(usize, f64)> = Vec::new();
 
         for (i, (seg, plan)) in segments.iter().zip(&plans).enumerate() {
             self.check_cancel()?;
@@ -861,6 +872,7 @@ impl Pipeline {
             let gain = if seg.overlapped { self.config.voice_gain * self.config.overlap_gain } else { self.config.voice_gain };
             voice_track.mix_at(&a, seg.start, gain)?;
             speech_windows.push((seg.start, seg.start + a.duration()));
+            dub_ends.push((seg.index, seg.start + a.duration()));
             // Um log por trecho: é por aqui que se descobre por que um cue saiu
             // mudo, corrido ou atrasado.
             info!(
@@ -886,7 +898,9 @@ impl Pipeline {
             voice_track.compress(-24.0, 3.0, 5.0, 120.0);
         }
 
-        let voice_wav = work_dir.join("voice_dubbed.wav");
+        // Nome provisório: quem conduz o trabalho publica como `voice_dubbed.wav`
+        // junto com o projeto, para a trilha nunca ficar à frente do cadastro.
+        let voice_wav = work_dir.join(VOICE_TRACK_PENDING);
         {
             // Só a voz, para conferência/edição: pico normalizado num cópia, para
             // não mexer no nível relativo usado na mixagem.
@@ -1010,6 +1024,7 @@ impl Pipeline {
             srt,
             srt_source,
             project_segments: Vec::new(),
+            dub_ends,
             voice_path: PathBuf::new(),
             separated: false,
             ducked,

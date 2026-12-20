@@ -1,6 +1,7 @@
 mod compare_cmd;
 mod models_cmd;
 mod project_cmd;
+mod tone_cmd;
 mod wizard;
 
 use dub_runtime::{engines, JobEvent, JobRequest};
@@ -38,6 +39,8 @@ enum Cmd {
     Project(project_cmd::ProjectArgs),
     /// Compara dois arquivos ou uma fala do projeto, com relatório A/B opcional
     Compare(compare_cmd::CompareArgs),
+    /// Diz o tom de uma faixa: grave, média ou aguda, em Hz e em nota musical
+    Tone(tone_cmd::ToneArgs),
 }
 
 #[derive(Args)]
@@ -175,6 +178,7 @@ fn main() -> Result<()> {
         Some(Cmd::Doctor) => doctor(),
         Some(Cmd::Models(args)) => models_cmd::run(args),
         Some(Cmd::Compare(args)) => compare_cmd::run(args),
+        Some(Cmd::Tone(args)) => tone_cmd::run(args),
         Some(Cmd::Project(args)) => project_cmd::run(args),
         Some(Cmd::Video(args)) => {
             let mut a = *args;

@@ -15,8 +15,17 @@ use std::path::Path;
 
 /// Voz mínima, somando as falas, para a impressão de voz valer como medida.
 pub const MIN_SECS: f64 = 4.0;
-/// Trilha só com a voz dublada, gravada pela mixagem em toda (re)dublagem.
-pub const DUBBED_VOICE_FILE: &str = "voice_dubbed.wav";
+/// Trilha só com a voz dublada, publicada junto com o projeto a cada (re)dublagem.
+pub const DUBBED_VOICE_FILE: &str = dub_core::pipeline::VOICE_TRACK;
+
+/// Janela da fala dublada na trilha: do início da fala até onde o áudio
+/// encaixado termina, sem entrar na fala seguinte (a trilha já vem mixada, e
+/// uma fala que transborda divide o fim com a próxima). Projetos antigos não
+/// guardam o fim: vale o da fala original.
+pub fn dub_window(start: f64, end: f64, dub_end: Option<f64>, next_start: Option<f64>) -> (f64, f64) {
+    let stop = dub_end.unwrap_or(end);
+    (start, next_start.map_or(stop, |n| stop.min(n.max(start))))
+}
 
 #[derive(Clone, Debug, Serialize)]
 pub struct CharacterScore {
@@ -82,6 +91,14 @@ pub fn characters(dir: &Path) -> Result<Vec<CharacterScore>> {
 
     let p = Project::load(dir)?;
     ensure!(
+        p.meta.separated,
+        "Este projeto foi dublado sem separar a voz do fundo: a música entraria na medida. Use um nível que separe a voz (Médio ou acima)."
+    );
+    ensure!(
+        !p.lines.iter().any(|l| l.pending_audio),
+        "Há alterações ainda não redubladas: a trilha medida não é a do cadastro atual. Reduble e meça de novo."
+    );
+    ensure!(
         SpeakerDiarizer::model_available(DEFAULT_MODEL),
         "Instale wespeaker_en_voxceleb_resnet34 (dub models download) para medir a semelhança das vozes."
     );
@@ -102,6 +119,9 @@ pub fn characters(dir: &Path) -> Result<Vec<CharacterScore>> {
         dubbed: Vec<f32>,
         total: usize,
     }
+    // Inícios de todas as falas dubladas, em ordem: limite de cada janela.
+    let mut starts: Vec<f64> = p.lines.iter().filter(|l| !l.segment.is_singing()).map(|l| l.segment.start).collect();
+    starts.sort_by(f64::total_cmp);
     let pools: Vec<Pool> = p
         .characters
         .iter()
@@ -113,15 +133,21 @@ pub fn characters(dir: &Path) -> Result<Vec<CharacterScore>> {
                 if line.needs_review() || s.is_singing() || s.overlapped || s.duration() < 0.4 {
                     continue;
                 }
+                // A referência original não depende do que a dublagem produziu:
+                // o teto e o piso ficam iguais entre uma tentativa de voz e outra.
                 let mut a = original.slice_seconds(s.start, s.end);
-                let mut b = dubbed.slice_seconds(s.start, s.end);
                 a.trim_silence(0.003, 0.02);
-                b.trim_silence(0.003, 0.02);
-                if a.rms().min(b.rms()) < 0.001 {
+                if a.rms() < 0.001 {
                     continue;
                 }
                 pool.original.push(a.samples);
-                pool.dubbed.extend(b.samples);
+                let next = starts.iter().copied().find(|&t| t > s.start);
+                let (from, to) = dub_window(s.start, s.end, line.dub_end, next);
+                let mut b = dubbed.slice_seconds(from, to);
+                b.trim_silence(0.003, 0.02);
+                if b.rms() >= 0.001 {
+                    pool.dubbed.extend(b.samples);
+                }
             }
             pool
         })
@@ -179,6 +205,18 @@ mod tests {
         assert_eq!(closeness(-0.2, 0.1, 0.9), Some(0.0));
         // Teto colado no piso: não há escala para dizer nada.
         assert_eq!(closeness(0.5, 0.6, 0.62), None);
+    }
+
+    #[test]
+    fn a_janela_dublada_segue_o_encaixe_sem_invadir_a_proxima_fala() {
+        // Projeto antigo: sem o fim registrado, vale a fala original.
+        assert_eq!(dub_window(1.0, 3.0, None, Some(5.0)), (1.0, 3.0));
+        // Transbordou até 3.6 e a próxima só começa em 5.0: mede até 3.6.
+        assert_eq!(dub_window(1.0, 3.0, Some(3.6), Some(5.0)), (1.0, 3.6));
+        // Transbordou por cima da próxima fala: para onde ela começa.
+        assert_eq!(dub_window(1.0, 3.0, Some(3.6), Some(3.2)), (1.0, 3.2));
+        // Fala curta que terminou antes do fim da janela original.
+        assert_eq!(dub_window(1.0, 3.0, Some(2.2), None), (1.0, 2.2));
     }
 
     #[test]

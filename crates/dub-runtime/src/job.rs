@@ -190,6 +190,7 @@ pub fn run_video_job(req: &JobRequest, cancel: Arc<AtomicBool>, mut on_event: im
     if let Some(subs) = &input.subtitles {
         on_event(JobEvent::Status { message: format!("usando legenda: {}", subs.display()) });
     }
+    let _lock = project::ProjectLock::acquire(&work_dir)?;
     on_event(JobEvent::Opened { title: input.title.clone(), work_dir: work_dir.clone() });
     check_cancel(&cancel)?;
 
@@ -388,14 +389,28 @@ fn save_project(
     meta.ducked = output.ducked;
     meta.voice_path = project::portable(work_dir, &output.voice_path);
     meta.background_path = output.background_wav.as_deref().map(|p| project::portable(work_dir, p));
-    let p = Project::from_run(work_dir, meta, &output.project_segments, |s| voice_of(s).or_else(|| Some(single_voice.clone())));
+    let mut p =
+        Project::from_run(work_dir, meta, &output.project_segments, |s| voice_of(s).or_else(|| Some(single_voice.clone())));
+    p.record_placement(&output.dub_ends);
     // A nova identificação de falantes não conserva a identidade dos personagens.
     // Guarda a revisão anterior, inclusive quando os JSON foram editados à mão.
     if Project::exists(work_dir) {
         let backup = backup_project(work_dir)?;
         on_event(JobEvent::Status { message: format!("projeto anterior guardado em {}", backup.display()) });
     }
+    publish_voice_track(work_dir, output)?;
     p.save()
+}
+
+/// A trilha da voz dublada sai da mixagem com nome provisório e só toma o
+/// lugar da anterior aqui, junto com o cadastro: assim a nota de semelhança
+/// nunca mede uma trilha que o projeto não descreve.
+fn publish_voice_track(work_dir: &std::path::Path, output: &dub_core::pipeline::DubOutput) -> Result<()> {
+    let published = work_dir.join(dub_core::pipeline::VOICE_TRACK);
+    if output.voice_wav.is_file() && output.voice_wav != published {
+        std::fs::rename(&output.voice_wav, &published).with_context(|| format!("gravar {}", published.display()))?;
+    }
+    Ok(())
 }
 
 fn backup_project(work_dir: &std::path::Path) -> Result<PathBuf> {
@@ -454,6 +469,7 @@ pub fn redub_with_change(
     mut on_event: impl FnMut(JobEvent),
 ) -> Result<JobResult> {
     let started = Instant::now();
+    let _lock = project::ProjectLock::acquire(&req.project)?;
     let mut project = Project::load(&req.project)?;
     let adjusted = change.map(|c| crate::tuning::apply(&mut project, c)).transpose()?;
     let orig = project.meta.request.clone();
@@ -522,7 +538,9 @@ pub fn redub_with_change(
         }
     }
     project.record_audio(&output.project_segments);
+    project.record_placement(&output.dub_ends);
     project.meta.output = Some(final_path.clone());
+    publish_voice_track(&project.dir, &output)?;
     project.save()?;
 
     let result = JobResult {
@@ -607,6 +625,7 @@ mod tests {
             srt: work.join("saida.srt"),
             srt_source: work.join("source.srt"),
             project_segments: vec![segment],
+            dub_ends: vec![(0, 1.4)],
             voice_path: work.join("voz.wav"),
             separated: false,
             ducked: true,

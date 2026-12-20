@@ -136,3 +136,17 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   e 054 (Gemini) recebidas; pendentes: trava por projeto, publicar
   `voice_dubbed.wav` só após exportar, medir cada fala depois do encaixe,
   medidor de tom único com confiança, cartão de resumo em português simples.
+- 20/12/2026 — Veredito do dono, de ouvido, no trecho do Borderlands: a voz
+  inventada fixa (Qwen) ficou robotizada e distante, e a transferência da
+  melodia da fala original (WORLD) ficou pior que a `pm_santa` pura. Decisão:
+  `pm_santa` como o Dub faz hoje continua o padrão; não mexer na voz depois de
+  pronta e não escolher voz só pela nota de timbre. Não repetir: `tune --apply`
+  como caminho de fidelidade, voz inventada com o modelo Base 0.6B, melodia
+  transferida. Não há medida automática de naturalidade (duas tentativas não
+  rodaram com segurança). Feito a partir da revisão 053: trava por projeto
+  (`project.lock`), trilha da voz publicada junto com o projeto, nota medida
+  até onde a fala encaixada termina, recusa sem separação ou com edição
+  pendente. Feito a partir da 054: `dub tone` e o resumo de tom em linguagem de
+  leigo no `dub compare` (um medidor só, no núcleo). Pendente: o cartão de tom
+  na aba do app (ainda usa o medidor em JavaScript), a segunda YIN de
+  `audio.rs`, e a nota de semelhança com mais de um personagem.

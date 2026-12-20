@@ -391,6 +391,7 @@ pub fn project_open(dir: PathBuf) -> CmdResult<ProjectView> {
 #[tauri::command]
 pub fn project_edit(dir: PathBuf, edit: ProjectEdit) -> CmdResult<ProjectView> {
     let run = || -> anyhow::Result<ProjectView> {
+        let _lock = dub_runtime::project::ProjectLock::acquire(&dir)?;
         let mut p = dub_runtime::Project::load(&dir)?;
         let known = dub_runtime::installed_voices();
         match &edit {

@@ -18,6 +18,7 @@ pub mod pipeline;
 pub mod segment;
 pub mod subtitles;
 pub mod timing;
+pub mod tone;
 
 pub use audio::AudioBuffer;
 pub use backend::{Backend, Device, DeviceMode, DevicePlan, GpuFit, GpuKind, Performance, Role};

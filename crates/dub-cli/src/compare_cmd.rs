@@ -47,6 +47,8 @@ pub struct CompareArgs {
 #[derive(Serialize)]
 struct Summary {
     median_hz: Option<f32>,
+    /// O tom em linguagem de leigo (mesmo detector de `median_hz`).
+    tone: Option<dub_core::tone::ToneSummary>,
     rms_dbfs: Option<f32>,
     peak_dbfs: Option<f32>,
     brightness: Option<f32>,
@@ -56,6 +58,7 @@ fn summary(audio: &AudioBuffer) -> Summary {
     let db = |x: f32| (x > 0.0).then(|| 20.0 * x.log10());
     Summary {
         median_hz: audio.resampled(16_000).median_f0(),
+        tone: dub_core::tone::summarize(audio),
         rms_dbfs: db(audio.rms()),
         peak_dbfs: db(audio.samples.iter().map(|x| x.abs()).fold(0.0, f32::max)),
         brightness: audio.brightness(),
@@ -198,6 +201,22 @@ pub fn run(args: CompareArgs) -> Result<()> {
         );
     } else {
         println!("Início {start:.3} s · {seconds:.3} s em comum");
+        let tone_line = |t: &Option<dub_core::tone::ToneSummary>| match t {
+            Some(t) => format!("{} · {}", t.line(), t.confidence.label()),
+            None => "sem um tom único para medir neste trecho".into(),
+        };
+        println!("Original: {}", tone_line(&a.tone));
+        println!("Dublado:  {}", tone_line(&b.tone));
+        if let (Some(x), Some(y)) = (&a.tone, &b.tone) {
+            let st = dub_core::tone::semitones(x.median_hz, y.median_hz);
+            let side = if st > 0.0 { "mais agudo" } else { "mais grave" };
+            println!(
+                "O dublado está {} semitons {side} que o original ({:+.0} Hz).",
+                format!("{:.1}", st.abs()).replace('.', ","),
+                y.median_hz - x.median_hz
+            );
+        }
+        println!();
         println!("{:<22} {:>10} {:>10} {:>10}", "Medida", "Original", "Dublado", "B − A");
         let fmt = |v: Option<f32>| v.map(|x| format!("{x:.3}")).unwrap_or_else(|| "—".into());
         for (name, l, r) in [

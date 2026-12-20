@@ -141,6 +141,7 @@ fn show(p: &Project, all_lines: bool) {
 
 pub fn run(args: ProjectArgs) -> Result<()> {
     let edit = |dir: &PathBuf, f: &mut dyn FnMut(&mut Project) -> Result<String>| -> Result<()> {
+        let _lock = dub_runtime::project::ProjectLock::acquire(dir)?;
         let mut p = Project::load(dir)?;
         let msg = f(&mut p)?;
         p.save()?;

@@ -278,13 +278,20 @@ impl AudioBuffer {
 
     /// O f0 (Hz) de cada quadro com voz, pelo mesmo método de [`Self::median_f0`].
     pub fn f0_frames(&self) -> Vec<f32> {
+        self.f0_scan().0
+    }
+
+    /// Os mesmos quadros de [`Self::f0_frames`] e quantos quadros tinham som:
+    /// a proporção entre os dois diz quanta confiança a leitura merece.
+    pub fn f0_scan(&self) -> (Vec<f32>, usize) {
         let sr = self.sample_rate as f32;
         let w = (sr * 0.04) as usize; // 40 ms
         let tau_min = (sr / 400.0) as usize;
         let tau_max = (sr / 60.0) as usize;
         if self.samples.len() < w + tau_max + 1 {
-            return Vec::new();
+            return (Vec::new(), 0);
         }
+        let mut active = 0usize;
         let mut f0s: Vec<f32> = Vec::new();
         let mut d = vec![0.0f32; tau_max + 1];
         let mut i = 0;
@@ -295,6 +302,7 @@ impl AudioBuffer {
             if rms < 0.02 {
                 continue;
             }
+            active += 1;
             // d(τ) = Σ (x[k] − x[k+τ])²
             #[allow(clippy::needless_range_loop)]
             for tau in 1..=tau_max {
@@ -330,7 +338,7 @@ impl AudioBuffer {
                 f0s.push(sr / tau as f32);
             }
         }
-        f0s
+        (f0s, active)
     }
 
     /// "Brilho": fração da energia acima de ~2 kHz (filtro de um polo), 0..1.
