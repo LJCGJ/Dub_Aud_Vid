@@ -189,3 +189,13 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   fala dublada contra a voz original (por ora fora do repositório).
   Pendente: fala de 1:10–1:33 não reconhecida; preencher a duração da fala
   original (pausas internas); concordância de quem ouve.
+- 20/12/2026 (noite, 2) — O dono achou a v3 ainda mais fora de sincronia,
+  embora a medida dissesse o contrário: a medida usava as janelas do próprio
+  Dub como referência e não enxergava erro de janela. Medida nova,
+  independente: blocos de fala da voz original contra os da voz dublada
+  (boca parada com dublagem falando, boca mexendo com dublagem calada,
+  atraso do começo). Retirado: pedir síntese mais devagar (a fala passava a
+  terminar depois de a boca parar). Feito: fronteira entre duas falas coladas
+  vai para a pausa da voz (o reconhecimento erra a fronteira em até ~1 s;
+  "I'm freaked out" começava 0,7 s atrasado). Regra: nenhuma medida de
+  sincronia vale como aprovação; quem aprova é o dono, vendo o vídeo.

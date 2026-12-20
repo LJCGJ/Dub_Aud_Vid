@@ -493,6 +493,8 @@ impl Pipeline {
         let separated = background_path.is_some() && self.engines.separator.is_some() && self.config.separate;
         if separated && self.config.align_to_voice {
             if let Ok(voice) = AudioBuffer::read_wav(&voice_path) {
+                let pauses = align_boundaries_to_pauses(&mut segments, &voice);
+                info!(fronteiras = pauses, "fronteiras entre falas levadas para a pausa da voz");
                 let moved = snap_to_voice(&mut segments, &voice);
                 info!(ajustados = moved, "início/fim das frases alinhados à voz original");
             }
@@ -1055,19 +1057,17 @@ fn slice(a: &AudioBuffer, start: f64, end: f64) -> AudioBuffer {
     AudioBuffer::new(a.sample_rate, a.samples[i0..i1].to_vec())
 }
 
-/// O mais devagar que a síntese é pedida para preencher a fala original.
-pub const MIN_SPEED: f32 = 0.9;
-
 /// Estimativa grosseira: português tem ~20% mais caracteres que inglês para o
-/// mesmo conteúdo; se o texto-alvo cresceu mais que isso, pede fala mais
-/// rápida. Se encolheu, pede um pouco mais devagar: a dublagem que acaba bem
-/// antes da boca parar de mexer parece fora de sincronia. O ritmo vem da
-/// própria síntese, não de esticar o áudio depois.
+/// mesmo conteúdo; se o texto-alvo cresceu mais que isso, pede fala mais rápida.
+///
+/// Pedir fala mais devagar quando o texto encolhe foi tentado e retirado: a
+/// conta por caracteres erra, e a fala que já cabia passava a terminar depois
+/// de a boca parar — o tipo de falta de sincronia que mais se nota.
 fn estimate_speed(source: &str, target: &str, cfg: &TimingConfig) -> f32 {
     let s = source.chars().count().max(1) as f32;
     let t = target.chars().count().max(1) as f32;
     let ratio = t / (s * 1.2);
-    ratio.clamp(MIN_SPEED, cfg.max_speed.max(MIN_SPEED))
+    ratio.clamp(1.0, cfg.max_speed)
 }
 
 /// Caracteres da tradução por segundo de janela do trecho.
@@ -1149,6 +1149,88 @@ pub fn classify_singing(segments: &mut [Segment], voice: &AudioBuffer, backgroun
 fn is_ghost(s: &Segment) -> bool {
     let letters = s.source_text.chars().filter(|c| c.is_alphanumeric()).count();
     letters < 3 || (s.end - s.start) < 0.25
+}
+
+/// Entre duas falas coladas, leva a fronteira para a pausa da voz.
+///
+/// O reconhecimento acerta as palavras, mas erra em até um segundo o instante
+/// em que uma fala acaba e a outra começa: põe a fronteira no meio da segunda
+/// fala, e a dublagem dela começa atrasada enquanto a da primeira ainda fala
+/// por cima da pausa do ator. Quando há uma pausa clara (0,35 s ou mais) a até
+/// 1,5 s da fronteira, a primeira fala termina onde a pausa começa e a segunda
+/// começa onde ela termina. Devolve quantas fronteiras mudaram.
+pub fn align_boundaries_to_pauses(segments: &mut [Segment], voice: &AudioBuffer) -> usize {
+    let sr = voice.sample_rate as f64;
+    let frame = 0.02;
+    let n = (frame * sr) as usize;
+    if n == 0 || voice.samples.len() < n * 10 {
+        return 0;
+    }
+    let frames = voice.samples.len() / n;
+    let rms: Vec<f32> = (0..frames)
+        .map(|i| {
+            let x = &voice.samples[i * n..(i + 1) * n];
+            (x.iter().map(|v| v * v).sum::<f32>() / n as f32).sqrt()
+        })
+        .collect();
+    let idx_of = |t: f64| ((t / frame).floor().max(0.0) as usize).min(frames.saturating_sub(1));
+    let mut moved = 0;
+    for i in 1..segments.len() {
+        let (prev, next) = (segments[i - 1].clone(), segments[i].clone());
+        let boundary = prev.end;
+        if next.start - prev.end > 0.3 || prev.is_singing() || next.is_singing() {
+            continue; // já há uma pausa marcada entre as duas, ou é canto
+        }
+        // Procura só dentro das duas falas, deixando 0,3 s para cada uma.
+        let (lo, hi) = (idx_of((boundary - 1.5).max(prev.start + 0.3)), idx_of((boundary + 1.5).min(next.end - 0.3)));
+        if hi <= lo + 2 {
+            continue;
+        }
+        let (a, b) = (idx_of(prev.start), idx_of(next.end));
+        let peak = rms[a..=b].iter().cloned().fold(0.0f32, f32::max);
+        if peak < 0.02 {
+            continue;
+        }
+        let thr = (peak * 0.1).max(0.008);
+        // A pausa mais longa na vizinhança da fronteira.
+        let mut best: Option<(usize, usize)> = None;
+        let mut run: Option<usize> = None;
+        for (k, level) in rms.iter().enumerate().take(hi + 1).skip(lo) {
+            match (*level <= thr, run) {
+                (true, None) => run = Some(k),
+                (false, Some(s)) => {
+                    if best.is_none_or(|(bs, be)| k - s > be - bs) {
+                        best = Some((s, k));
+                    }
+                    run = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(s) = run {
+            if best.is_none_or(|(bs, be)| hi + 1 - s > be - bs) {
+                best = Some((s, hi + 1));
+            }
+        }
+        let Some((mut s, mut e)) = best else { continue };
+        // A pausa pode continuar para fora da vizinhança procurada: vai até
+        // as bordas de verdade, sem sair das duas falas.
+        let (floor, ceil) = (idx_of(prev.start + 0.3), idx_of(next.end - 0.3));
+        while s > floor && rms[s - 1] <= thr {
+            s -= 1;
+        }
+        while e < ceil && rms[e] <= thr {
+            e += 1;
+        }
+        let (pause_start, pause_end) = (s as f64 * frame, e as f64 * frame);
+        if pause_end - pause_start < 0.35 || (pause_start..=pause_end).contains(&boundary) {
+            continue; // sem pausa clara, ou a fronteira já está nela
+        }
+        segments[i - 1].end = pause_start.max(prev.start + 0.3);
+        segments[i].start = pause_end.min(next.end - 0.3);
+        moved += 1;
+    }
+    moved
 }
 
 /// Ajusta `start`/`end` de cada trecho à energia da voz isolada: o início vai
@@ -1665,14 +1747,37 @@ mod tests {
     }
 
     #[test]
-    fn fala_que_encolheu_na_traducao_e_pedida_mais_devagar() {
+    fn a_sintese_nunca_e_pedida_mais_devagar_que_o_normal() {
         let cfg = TimingConfig::default();
-        // Mesmo tamanho relativo: ritmo normal dentro da faixa.
-        assert!((estimate_speed("a".repeat(40).as_str(), "b".repeat(48).as_str(), &cfg) - 1.0).abs() < 1e-6);
-        // Tradução bem mais curta: mais devagar, mas só até o limite.
-        assert_eq!(estimate_speed("a".repeat(60).as_str(), "b".repeat(30).as_str(), &cfg), MIN_SPEED);
-        // Tradução mais longa: mais rápido, até o máximo configurado.
+        assert_eq!(estimate_speed("a".repeat(60).as_str(), "b".repeat(30).as_str(), &cfg), 1.0);
         assert_eq!(estimate_speed("a".repeat(20).as_str(), "b".repeat(80).as_str(), &cfg), cfg.max_speed);
+    }
+
+    #[test]
+    fn a_fronteira_entre_duas_falas_vai_para_a_pausa_da_voz() {
+        // Voz de 1,0 a 3,0 s e de 4,5 a 6,0 s; o reconhecimento pôs a fronteira
+        // em 5,2 s, 0,7 s depois de a segunda fala começar.
+        let sr = 16_000u32;
+        let mut samples = vec![0.0f32; sr as usize * 8];
+        let mut seed = 9u32;
+        for (i, v) in samples.iter_mut().enumerate() {
+            let t = i as f64 / sr as f64;
+            if (1.0..3.0).contains(&t) || (4.5..6.0).contains(&t) {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *v = ((seed >> 9) as f32 / (1u32 << 23) as f32 - 1.0) * 0.3;
+            }
+        }
+        let voice = AudioBuffer::new(sr, samples);
+        let mut segs = vec![Segment::new(0, 1.0, 5.2, "I'm fine."), Segment::new(1, 5.2, 6.0, "I'm not.")];
+        assert_eq!(align_boundaries_to_pauses(&mut segs, &voice), 1);
+        assert!((segs[0].end - 3.0).abs() < 0.05, "fim {}", segs[0].end);
+        assert!((segs[1].start - 4.5).abs() < 0.05, "início {}", segs[1].start);
+        // Fronteira que já está dentro da pausa: nada muda.
+        let mut ok = vec![Segment::new(0, 1.0, 3.5, "a."), Segment::new(1, 3.6, 6.0, "b.")];
+        assert_eq!(align_boundaries_to_pauses(&mut ok, &voice), 0);
+        // Sem pausa por perto (fala emendada): a marca do reconhecimento fica.
+        let mut glued = vec![Segment::new(0, 1.0, 2.0, "a"), Segment::new(1, 2.0, 3.0, "b.")];
+        assert_eq!(align_boundaries_to_pauses(&mut glued, &voice), 0);
     }
 
     #[test]
