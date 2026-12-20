@@ -23,7 +23,7 @@ jobs:
         include:
           - hf: Helsinki-NLP/opus-mt-tc-big-en-pt
             name: opus-mt-tc-big-en-pt-ct2-int8
-            prefix: ">>por_BR<<"
+            prefix: ">>pob<<"
           - hf: Helsinki-NLP/opus-mt-en-ROMANCE
             name: opus-mt-en-ROMANCE-ct2-int8
             prefix: ">>pt_BR<<"

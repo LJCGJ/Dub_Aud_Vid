@@ -655,7 +655,8 @@ impl Pipeline {
                         });
                     }
                     for (i, t) in pending.iter().zip(translated) {
-                        out[*i].target_text = Some(clean_caption_text(&t));
+                        let t = crate::agreement::first_person(&clean_caption_text(&t), out[*i].gender, &cfg.target_lang.0);
+                        out[*i].target_text = Some(t);
                     }
                 }
                 // Tradução que cabe no tempo: frases que ficariam corridas
@@ -670,7 +671,7 @@ impl Pipeline {
                     if let Ok(short) = translator.translate_concise(&srcs, &from, &cfg.target_lang) {
                         let mut swapped = 0;
                         for (&i, t) in tight.iter().zip(short) {
-                            let t = clean_caption_text(&t);
+                            let t = crate::agreement::first_person(&clean_caption_text(&t), out[i].gender, &cfg.target_lang.0);
                             let old_len = out[i].target_text.as_deref().map(|x| x.chars().count()).unwrap_or(0);
                             let new_len = t.chars().count();
                             // Mais curta de verdade, mas não um pedaço truncado.
@@ -1288,13 +1289,43 @@ fn median(mut v: Vec<f32>) -> Option<f32> {
 /// entonação natural do TTS varia de frase para frase — e, como o deslocamento
 /// de tom leva junto o timbre, a mesma voz soaria como pessoas diferentes.
 pub fn voice_fit(targets: &[(Option<f32>, Option<f32>)], dubbed: &[(Option<f32>, Option<f32>)]) -> VoiceFit {
+    voice_fit_within(targets, dubbed, (-4.0, 4.0))
+}
+
+/// O ajuste que a dublagem aplica sozinha: o de [`voice_fit`], mas sem deixar a
+/// voz sair do que soa natural para ela.
+///
+/// O tom do original inclui a emoção da cena: um homem discutindo fala a
+/// 260 Hz. Subir uma voz masculina 4 semitons atrás dele a deixa fina e em
+/// cima da voz feminina da mesma cena — as duas ficam difíceis de distinguir.
+/// Por isso a voz nunca anda na direção do outro gênero, e anda pouco na
+/// direção do seu: quem diferencia os personagens é a voz escolhida, não o
+/// deslocamento.
+pub fn natural_voice_fit(
+    targets: &[(Option<f32>, Option<f32>)],
+    dubbed: &[(Option<f32>, Option<f32>)],
+    gender: Option<crate::Gender>,
+) -> VoiceFit {
+    let limits = match gender {
+        Some(crate::Gender::Male) => (-2.0, 0.0),
+        Some(crate::Gender::Female) => (0.0, 2.0),
+        None => (-1.5, 1.5),
+    };
+    voice_fit_within(targets, dubbed, limits)
+}
+
+fn voice_fit_within(
+    targets: &[(Option<f32>, Option<f32>)],
+    dubbed: &[(Option<f32>, Option<f32>)],
+    (down, up): (f32, f32),
+) -> VoiceFit {
     let f0_t = median(targets.iter().filter_map(|t| t.0).collect());
     let f0_d = median(dubbed.iter().filter_map(|t| t.0).collect());
     let br_t = median(targets.iter().filter_map(|t| t.1).collect());
     let br_d = median(dubbed.iter().filter_map(|t| t.1).collect());
     let pitch = match (f0_t, f0_d) {
         (Some(t), Some(d)) if d > 0.0 => {
-            let r = (t / d).clamp(0.794, 1.26); // ±4 semitons
+            let r = (t / d).clamp(2.0_f32.powf(down / 12.0), 2.0_f32.powf(up / 12.0));
             if (r - 1.0).abs() > 0.03 {
                 r
             } else {
@@ -1336,7 +1367,7 @@ pub fn match_voices(segments: &[Segment], stretcher: &dyn Stretcher) -> Result<(
         let fit = match tuning {
             Some(t) if t.valid() => VoiceFit { pitch: 2.0_f32.powf(t.semitones / 12.0), tilt: t.tilt },
             Some(_) => return Err(DubError::Audio("ajuste vocal fora dos limites".into())),
-            None => voice_fit(&targets, &dubbed),
+            None => natural_voice_fit(&targets, &dubbed, segments[items[0].0].gender),
         };
         let bass = tuning.map_or(0.0, |t| t.bass_db);
         info!(
@@ -1530,9 +1561,27 @@ mod tests {
         // Voz bem mais grave que o original: sobe, limitado a 4 semitons.
         let low: Vec<_> = [100.0, 96.0, 104.0].iter().map(|f| (Some(*f), None)).collect();
         let fit = voice_fit(&[(Some(150.0), None); 3], &low);
-        assert!((fit.pitch - 1.26).abs() < 1e-6);
+        assert!((fit.pitch - 1.26).abs() < 1e-3);
         // Sem medida de tom, nada muda.
         assert_eq!(voice_fit(&[(None, None)], &[(None, None)]).pitch, 1.0);
+    }
+
+    #[test]
+    fn o_ajuste_automatico_nao_afina_a_voz_atras_da_emocao_do_original() {
+        use crate::Gender::{Female, Male};
+        let st = |fit: VoiceFit| 12.0 * fit.pitch.log2();
+        let dub = |hz: f32| vec![(Some(hz), None); 3];
+        // Homem exaltado a 262 Hz, voz masculina a 164 Hz: pedia +8 semitons
+        // e não sobe nada.
+        assert_eq!(natural_voice_fit(&dub(262.0), &dub(164.0), Some(Male)).pitch, 1.0);
+        // Mulher a 356 Hz, voz feminina a 180 Hz: sobe, mas só 2 semitons.
+        assert!((st(natural_voice_fit(&dub(356.0), &dub(180.0), Some(Female))) - 2.0).abs() < 1e-3);
+        // Homem grave a 113 Hz, voz a 168 Hz: desce até 2 semitons.
+        assert!((st(natural_voice_fit(&dub(113.0), &dub(168.0), Some(Male))) + 2.0).abs() < 1e-3);
+        // Já perto (155 contra 154 Hz): nada muda, como no trecho de referência.
+        assert_eq!(natural_voice_fit(&dub(155.0), &dub(154.0), Some(Male)).pitch, 1.0);
+        // O ajuste manual (`tune`) continua com a faixa inteira.
+        assert!((st(voice_fit(&dub(262.0), &dub(164.0))) - 4.0).abs() < 0.02);
     }
 
     #[test]

@@ -10,13 +10,13 @@ use dub_core::engines::{Engine, EngineInfo, Translator};
 use dub_core::paths::{self, ModelKind};
 use dub_core::{Device, DubError, Lang, Result};
 use std::path::{Path, PathBuf};
-use tracing::info;
+use tracing::{info, warn};
 
 pub struct Ct2Translator {
     inner: ct2rs::Translator<ct2rs::tokenizers::auto::Tokenizer>,
     model_name: String,
     device: Device,
-    /// Prefixo de variante exigido por modelos multi-alvo (ex.: `>>por_BR<<`).
+    /// Prefixo de variante exigido por modelos multi-alvo (ex.: `>>pob<<`).
     target_prefix: Option<String>,
 }
 
@@ -38,7 +38,11 @@ impl Ct2Translator {
             reason: format!("{e} ({})", dir.display()),
         })?;
         let model_name = dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| model.into());
-        let target_prefix = read_target_prefix(&dir);
+        let declared = read_target_prefix(&dir);
+        let target_prefix = choose_prefix(declared.as_deref(), &variant_tokens(&dir));
+        if target_prefix != declared {
+            warn!(declarado = ?declared, usado = ?target_prefix, "prefixo de variante do tradutor não existe no vocabulário: corrigido");
+        }
         Ok(Self { inner, model_name, device, target_prefix })
     }
 
@@ -66,6 +70,31 @@ fn read_target_prefix(dir: &Path) -> Option<String> {
     let meta = std::fs::read(dir.join("dub.json")).ok()?;
     let v: serde_json::Value = serde_json::from_slice(&meta).ok()?;
     v.get("target_prefix").and_then(|p| p.as_str()).map(str::to_string)
+}
+
+/// Os tokens de variante que o modelo conhece (`>>pob<<`, `>>por<<`…), lidos
+/// do vocabulário. Vazio se o modelo não é multi-alvo ou o arquivo não existe.
+fn variant_tokens(dir: &Path) -> Vec<String> {
+    let Ok(raw) = std::fs::read(dir.join("shared_vocabulary.json")) else { return Vec::new() };
+    let Ok(v) = serde_json::from_slice::<Vec<String>>(&raw) else { return Vec::new() };
+    v.into_iter().filter(|t| t.len() > 4 && t.starts_with(">>") && t.ends_with("<<")).collect()
+}
+
+/// O prefixo que vai de fato ao modelo. Um prefixo que não está no vocabulário
+/// vira token desconhecido e o modelo escolhe a variante sozinho: foi assim
+/// que `>>por_BR<<`, que não existe no opus-mt-tc-big-en-pt, deixou a tradução
+/// sair em português de Portugal. O Dub dubla para o português do Brasil, que
+/// nesses modelos é `>>pob<<`.
+pub fn choose_prefix(declared: Option<&str>, known: &[String]) -> Option<String> {
+    const BRAZILIAN: &str = ">>pob<<";
+    if known.is_empty() {
+        return declared.map(str::to_string); // vocabulário não lido: confia no pacote
+    }
+    match declared {
+        Some(p) if known.iter().any(|k| k == p) => Some(p.to_string()),
+        _ if known.iter().any(|k| k == BRAZILIAN) => Some(BRAZILIAN.to_string()),
+        _ => None,
+    }
 }
 
 fn resolve_model_dir(model: &str) -> Result<PathBuf> {
@@ -116,7 +145,7 @@ impl Ct2Translator {
             disable_unk: true,
             ..Default::default()
         };
-        // O prefixo de variante (">>por_BR<<") é um token do vocabulário: entra
+        // O prefixo de variante (">>pob<<") é um token do vocabulário: entra
         // como token na frente da fonte, nunca como texto (o SentencePiece o
         // quebraria em pedaços e o modelo os ecoaria na saída).
         let results = match &self.target_prefix {
@@ -155,6 +184,22 @@ fn clean_output(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn o_prefixo_de_variante_tem_de_existir_no_vocabulario() {
+        let known = vec![">>pob<<".to_string(), ">>por<<".to_string()];
+        // O pacote publicado declara um token que o modelo não tem.
+        assert_eq!(choose_prefix(Some(">>por_BR<<"), &known).as_deref(), Some(">>pob<<"));
+        assert_eq!(choose_prefix(None, &known).as_deref(), Some(">>pob<<"));
+        // Um token válido é respeitado, inclusive o de Portugal.
+        assert_eq!(choose_prefix(Some(">>por<<"), &known).as_deref(), Some(">>por<<"));
+        // Modelo de um alvo só: sem prefixo.
+        assert_eq!(choose_prefix(None, &[]), None);
+        assert_eq!(choose_prefix(Some(">>fra<<"), &[">>fra<<".to_string()]).as_deref(), Some(">>fra<<"));
+        assert_eq!(choose_prefix(Some(">>xx<<"), &[">>fra<<".to_string()]), None);
+        // Sem conseguir ler o vocabulário, vale o que o pacote diz.
+        assert_eq!(choose_prefix(Some(">>por_BR<<"), &[]).as_deref(), Some(">>por_BR<<"));
+    }
 
     #[test]
     fn cleans_dialogue_marker() {

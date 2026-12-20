@@ -9,6 +9,7 @@
 //! Engines concretas vivem em outros crates (`dub-engines`, `dub-engines-py`)
 //! e são injetadas via `EngineSet`.
 
+pub mod agreement;
 pub mod audio;
 pub mod backend;
 pub mod engines;

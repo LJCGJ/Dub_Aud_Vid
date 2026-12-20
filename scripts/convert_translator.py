@@ -10,7 +10,7 @@ layout que o `dub` espera:
 
 Uso:
     python scripts/convert_translator.py Helsinki-NLP/opus-mt-tc-big-en-pt \
-        --name opus-mt-tc-big-en-pt-ct2-int8 --target-prefix ">>por_BR<<" --out dist/
+        --name opus-mt-tc-big-en-pt-ct2-int8 --target-prefix ">>pob<<" --out dist/
 
 Depois: tar -czf <nome>.tar.gz -C dist <nome>
 Requer: pip install ctranslate2 transformers sentencepiece torch
@@ -32,7 +32,7 @@ def main() -> int:
     ap.add_argument("--name", required=True, help="nome da pasta de saída (id usado em --translator-model)")
     ap.add_argument("--out", default="dist", help="pasta onde criar <nome>/")
     ap.add_argument("--quantization", default="int8", choices=["int8", "int8_float16", "float16", "float32"])
-    ap.add_argument("--target-prefix", default=None, help='token de variante, ex. ">>por_BR<<" (modelos multi-alvo)')
+    ap.add_argument("--target-prefix", default=None, help='token de variante do vocabulário do modelo, ex. ">>pob<<" para português do Brasil (modelos multi-alvo)')
     ap.add_argument("--source-lang", default="en")
     ap.add_argument("--target-lang", default="pt-BR")
     ap.add_argument("--tar", action="store_true", help="também gera <nome>.tar.gz em --out")

@@ -164,3 +164,15 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   com vozes sintéticas não serve (35/40 em pessoas reais). Próximos:
   tradução brasileira com concordância, não cortar frase na troca de
   falante, mais vozes em português.
+- 20/12/2026 (fim da tarde) — Dois defeitos antigos achados com o teste de
+  quatro personagens. (1) O tradutor recebia o prefixo `>>por_BR<<`, que não
+  existe no vocabulário do opus-mt-tc-big-en-pt (os tokens são `>>pob<<` e
+  `>>por<<`): toda tradução do Dub saía sem variante definida, misturando
+  português de Portugal. Agora o prefixo é conferido no vocabulário e o
+  pacote publicado segue valendo sem reconverter. (2) O ajuste automático de
+  tom corria atrás da emoção do original: +4 semitons numa voz masculina e
+  na feminina da mesma cena. O dono ouviu e reprovou ("vozes finas e difíceis
+  de distinguir"). Agora a voz nunca anda na direção do outro gênero e anda
+  no máximo 2 semitons na do seu; no Borderlands o ajuste já era ~0. Também:
+  concordância da primeira pessoa com o gênero de quem fala ("obrigado/a",
+  "estou assustado/a"); a quem a fala se dirige continua como o tradutor deixa.

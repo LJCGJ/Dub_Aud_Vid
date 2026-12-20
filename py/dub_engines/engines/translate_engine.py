@@ -81,7 +81,7 @@ class MarianEngine(_Base):
         src, tgt = _base(kw.get("from", "en")), _base(kw.get("to", "pt"))
         tok, model = self._load(src, tgt)
         # Modelos tc-big multi-alvo aceitam prefixo de variante; pt-BR quando pedido.
-        prefix = ">>por_BR<< " if kw.get("to", "").lower() in ("pt-br", "pt_br") and "tc-big" in (self.override or MARIAN_MODELS.get((src, tgt), "")) else ""
+        prefix = ">>pob<< " if kw.get("to", "").lower() in ("pt-br", "pt_br") and "tc-big" in (self.override or MARIAN_MODELS.get((src, tgt), "")) else ""
         inputs = [prefix + t if t.strip() else t for t in texts]
         res = self._generate(tok, model, inputs)
         return {"texts": [r if t.strip() else "" for r, t in zip(res, texts)]}
