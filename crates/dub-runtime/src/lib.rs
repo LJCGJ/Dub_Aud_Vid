@@ -18,6 +18,7 @@ pub mod recommend;
 pub mod scoring;
 pub mod tuning;
 pub mod voices;
+pub mod wave;
 
 pub use doctor::{doctor, DoctorReport, ToolStatus};
 pub use dub_media::Ffmpeg;

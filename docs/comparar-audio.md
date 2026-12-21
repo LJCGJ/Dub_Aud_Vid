@@ -61,6 +61,31 @@ A medida recusa dois casos em que o número enganaria: projeto dublado sem separ
 
 Referência medida em 19/12/2026 (um personagem masculino, Borderlands, voz `pm_santa` com o ajuste automático): nota 0,21, teto 0,94, proximidade 23%. Depois de `tune --apply` no mesmo projeto: nota 0,12, proximidade 12%.
 
+## Ondas: a dublagem encaixa na boca do ator?
+
+```bash
+dub compare --project "pasta-do-projeto" --wave ondas.html
+```
+
+Grava uma página que abre em qualquer navegador, sem internet. Em cima fica a
+onda da voz do ator e embaixo a da dublagem: risco alto é som forte, linha reta
+é silêncio. A faixa do meio marca os trechos em que só um dos dois fala, que é
+onde a dublagem começa cedo, termina tarde ou fica muda enquanto o ator fala.
+
+- Os botões `+` e `−` aproximam e afastam; "próximo desencaixe" leva ao
+  seguinte.
+- Passar o mouse mostra o instante, quem está falando e a fala.
+- A tabela embaixo lista os desencaixes do maior para o menor; clicar leva até
+  ele.
+
+O terminal mostra o total e os cinco maiores. Trechos de menos de 0,16 s não
+contam (respiração, consoantes). O total serve para comparar duas dublagens do
+mesmo vídeo; ele não diz sozinho se a sincronia está boa. Isso se decide
+assistindo.
+
+Precisa da trilha da voz dublada, que o projeto ganha ao ser dublado ou
+redublado nesta versão.
+
 ## Como o ajuste afeta o projeto
 
 A comparação escuta a última exportação. A sugestão usa como referência o áudio de voz do projeto e a síntese bruta em cache, antes do ajuste automático. Por isso o perfil é absoluto e substitui a correção automática daquele personagem. Se a separação ficou desligada, a música pode influenciar a sugestão.

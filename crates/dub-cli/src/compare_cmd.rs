@@ -24,6 +24,9 @@ pub struct CompareArgs {
     /// Número da legenda ou SEG_0007
     #[arg(long, requires = "project", conflicts_with_all = ["start", "duration"], group = "alvo")]
     line: Option<String>,
+    /// Página com as ondas da voz do ator e da dublagem, para ver o encaixe
+    #[arg(long, value_name = "ARQUIVO.html", requires = "project", conflicts_with_all = ["start", "duration", "voices", "html", "json"], group = "alvo")]
+    wave: Option<PathBuf>,
     /// Nota de semelhança de cada personagem (todas as falas dele juntas)
     #[arg(long, requires = "project", conflicts_with_all = ["start", "duration", "voices", "html"], group = "alvo")]
     characters: bool,
@@ -140,7 +143,36 @@ fn run_characters(dir: &Path, json: bool) -> Result<()> {
     Ok(())
 }
 
+/// Ondas do ator e da dublagem numa página que abre sem internet.
+fn run_wave(dir: &Path, out: &Path) -> Result<()> {
+    anyhow::ensure!(
+        out.extension().is_some_and(|e| e.eq_ignore_ascii_case("html")),
+        "o arquivo das ondas precisa terminar em .html"
+    );
+    anyhow::ensure!(!out.exists(), "{} já existe: escolha outro nome", out.display());
+    let w = dub_runtime::wave::wave(dir)?;
+    std::fs::write(out, dub_runtime::wave::html(&w)?).with_context(|| format!("gravar {}", out.display()))?;
+    let secs = |v: f64| format!("{v:.1}").replace('.', ",");
+    println!("Ondas gravadas em {}", out.display());
+    println!(
+        "Só um dos dois falando: {} s em {} trechos. Os dois juntos: {} s.",
+        secs(w.mismatch_seconds),
+        w.mismatches.len(),
+        secs(w.both_seconds)
+    );
+    let mut worst = w.mismatches.clone();
+    worst.sort_by(|a, b| (b.1 - b.0).total_cmp(&(a.1 - a.0)));
+    for (start, end, who) in worst.iter().take(5) {
+        let what = if *who == "ator" { "o ator fala e a dublagem está calada" } else { "a dublagem fala e o ator está calado" };
+        println!("  {}:{:04.1}  {} s  {what}", (*start / 60.0) as u32, start % 60.0, secs(end - start));
+    }
+    Ok(())
+}
+
 pub fn run(args: CompareArgs) -> Result<()> {
+    if let Some(out) = &args.wave {
+        return run_wave(args.project.as_deref().context("informe --project")?, out);
+    }
     if args.characters {
         return run_characters(args.project.as_deref().context("informe --project")?, args.json);
     }
@@ -257,6 +289,9 @@ mod tests {
         assert!(Cli::try_parse_from(["dub", "--project", "p", "--characters", "--json"]).is_ok());
         assert!(Cli::try_parse_from(["dub", "--project", "p", "--characters", "--line", "7"]).is_err());
         assert!(Cli::try_parse_from(["dub", "--characters"]).is_err());
+        assert!(Cli::try_parse_from(["dub", "--project", "p", "--wave", "o.html"]).is_ok());
+        assert!(Cli::try_parse_from(["dub", "--project", "p", "--wave", "o.html", "--line", "3"]).is_err());
+        assert!(Cli::try_parse_from(["dub", "--wave", "o.html"]).is_err());
         assert!(Cli::try_parse_from(["dub", "a.wav"]).is_err());
         assert!(Cli::try_parse_from(["dub", "--project", "p", "--line", "7", "--start", "1"]).is_err());
     }

@@ -212,3 +212,9 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   falas que acabam antes ou depois do ator, e fronteira sem pausa clara (a
   fala "Estou tendo pesadelos" começa 0,8 s atrasada). Próximo passo provável:
   usar os tempos por palavra do reconhecimento para achar a fronteira.
+- 21/12: ondas (`dub compare --project P --wave ondas.html`, `dub-runtime/src/wave.rs`
+  + `wave.html`). Ideia do Leonardo: ver a voz do ator e a dublagem lado a lado
+  em vez de confiar numa nota. Envelope RMS a cada 40 ms, desencaixe = só um
+  dos dois acima de 8% por pelo menos 0,16 s. Trecho de quatro personagens:
+  9,0 s (v4) → 7,9 s (v5). Falta a mesma vista no aplicativo e arrastar a fala
+  para acertar o tempo.
