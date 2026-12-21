@@ -199,3 +199,16 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   vai para a pausa da voz (o reconhecimento erra a fronteira em até ~1 s;
   "I'm freaked out" começava 0,7 s atrasado). Regra: nenhuma medida de
   sincronia vale como aprovação; quem aprova é o dono, vendo o vídeo.
+- 21/12/2026 — O dono gravou a tela tocando a v4. Na gravação, som e imagem
+  estão juntos (diferença de 0,03 s): o arquivo e o player não estão
+  deslocados. A falta de sincronia era a dublagem contra a boca do ator, nos
+  primeiros 15 s: a fala da Celia começava 0,5 s antes de ela abrir a boca,
+  emendada na fala do Thom. Três defeitos em `snap_to_voice`: o início
+  procurava "a primeira voz desde 0,6 s antes" e pegava o fim da fala do
+  personagem anterior; o fim incluía o primeiro quadro da fala seguinte; e
+  as fronteiras só iam para a pausa depois que o primeiro ajuste já tinha
+  descolado as falas. Corrigidos. Medida independente no trecho: ator calado
+  com dublagem falando 5,0 → 4,1 s; Borderlands 8,5 → 7,4 s. Ainda errado:
+  falas que acabam antes ou depois do ator, e fronteira sem pausa clara (a
+  fala "Estou tendo pesadelos" começa 0,8 s atrasada). Próximo passo provável:
+  usar os tempos por palavra do reconhecimento para achar a fronteira.

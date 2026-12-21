@@ -426,6 +426,9 @@ impl Pipeline {
         // metade dublada fora de hora.
         if background_path.is_some() && self.engines.separator.is_some() && self.config.separate && self.config.align_to_voice {
             if let Ok(voice) = AudioBuffer::read_wav(&voice_path) {
+                // Fronteiras primeiro, enquanto as falas ainda estão coladas
+                // como o reconhecimento as deixou.
+                align_boundaries_to_pauses(&mut segments, &voice);
                 snap_to_voice(&mut segments, &voice);
             }
         }
@@ -1259,7 +1262,9 @@ pub fn snap_to_voice(segments: &mut [Segment], voice: &AudioBuffer) -> usize {
         let prev_end = if i > 0 { segments[i - 1].end } else { 0.0 };
         let next_start = segments.get(i + 1).map(|s| s.start).unwrap_or(f64::MAX);
         // Limiar relativo ao pico de voz na janela do trecho (com folga).
-        let (a, b) = (idx_of((start - 0.6).max(prev_end)), idx_of((end + 0.6).min(next_start)));
+        // O último quadro da janela fica antes do início da fala seguinte:
+        // incluí-lo fazia o fim desta fala "achar voz" no começo da próxima.
+        let (a, b) = (idx_of((start - 0.6).max(prev_end)), idx_of((end + 0.6).min(next_start - frame)).max(idx_of(start)));
         if b <= a + 2 {
             continue;
         }
@@ -1278,12 +1283,23 @@ pub fn snap_to_voice(segments: &mut [Segment], voice: &AudioBuffer) -> usize {
             continue; // sem voz audível: o resto fica como está
         }
         let thr = (peak * 0.15).max(0.012);
-        // Início: primeiro quadro acima do limiar entre (start − 0,6 s) e (start + 1,2 s).
-        // Sem voz nesse começo, a marca veio adiantada: vale o primeiro quadro
-        // com voz do trecho inteiro, por mais tarde que seja.
+        // Início. Se a marca já cai dentro de voz, recua até onde esse bloco
+        // de voz começa (no máximo até `a`). Se cai em silêncio, avança até a
+        // primeira voz. Procurar "a primeira voz desde 0,6 s antes" pegava o
+        // fim da fala do personagem anterior, e a dublagem deste começava
+        // meio segundo antes de ele abrir a boca.
         let s_hi = idx_of((start + 1.2).min(end));
         let last_start = idx_of((end - 0.3).max(start));
-        let found = (a..=s_hi).find(|&k| rms[k] > thr).or_else(|| (s_hi..=last_start.max(s_hi)).find(|&k| rms[k] > thr));
+        let s0 = idx_of(start).clamp(a, b);
+        let found = if rms[s0] > thr {
+            let mut k = s0;
+            while k > a && rms[k - 1] > thr {
+                k -= 1;
+            }
+            Some(k)
+        } else {
+            (s0..=s_hi.max(s0)).find(|&k| rms[k] > thr).or_else(|| (s_hi..=last_start.max(s_hi)).find(|&k| rms[k] > thr))
+        };
         if found.is_none() && stretched_back {
             segments[i].start = end - 0.3;
             moved += 1;
@@ -1704,6 +1720,46 @@ mod tests {
         assert_eq!(natural_voice_fit(&dub(155.0), &dub(154.0), Some(Male)).pitch, 1.0);
         // O ajuste manual (`tune`) continua com a faixa inteira.
         assert!((st(voice_fit(&dub(262.0), &dub(164.0))) - 4.0).abs() < 0.02);
+    }
+
+    #[test]
+    fn o_fim_nao_pega_o_comeco_da_fala_seguinte() {
+        // Fala A de 1,0 a 3,0 s marcada até 3,5 s; a fala B começa em 3,5 s.
+        let sr = 16_000u32;
+        let mut samples = vec![0.0f32; sr as usize * 7];
+        let mut seed = 13u32;
+        for (i, v) in samples.iter_mut().enumerate() {
+            let t = i as f64 / sr as f64;
+            if (1.0..3.0).contains(&t) || (3.5..6.0).contains(&t) {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *v = ((seed >> 9) as f32 / (1u32 << 23) as f32 - 1.0) * 0.3;
+            }
+        }
+        let voice = AudioBuffer::new(sr, samples);
+        let mut segs = vec![Segment::new(0, 1.0, 3.5, "A."), Segment::new(1, 3.5, 6.0, "B.")];
+        snap_to_voice(&mut segs, &voice);
+        assert!((segs[0].end - 3.0).abs() < 0.05, "fim {}", segs[0].end);
+        assert!((segs[1].start - 3.5).abs() < 0.05, "início {}", segs[1].start);
+    }
+
+    #[test]
+    fn o_inicio_nao_pega_o_fim_da_fala_do_personagem_anterior() {
+        // Fala A até 3,0 s, pausa, fala B a partir de 3,5 s. A fala B está
+        // marcada em 3,5 s; a anterior foi encurtada para 2,6 s.
+        let sr = 16_000u32;
+        let mut samples = vec![0.0f32; sr as usize * 7];
+        let mut seed = 11u32;
+        for (i, v) in samples.iter_mut().enumerate() {
+            let t = i as f64 / sr as f64;
+            if (1.0..3.0).contains(&t) || (3.5..6.0).contains(&t) {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *v = ((seed >> 9) as f32 / (1u32 << 23) as f32 - 1.0) * 0.3;
+            }
+        }
+        let voice = AudioBuffer::new(sr, samples);
+        let mut segs = vec![Segment::new(0, 1.0, 2.6, "A."), Segment::new(1, 3.5, 6.0, "B.")];
+        snap_to_voice(&mut segs, &voice);
+        assert!((segs[1].start - 3.5).abs() < 0.05, "início {}", segs[1].start);
     }
 
     #[test]
