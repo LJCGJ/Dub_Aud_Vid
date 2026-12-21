@@ -244,7 +244,10 @@ ouvindo canto em cima da batida. `--subs arquivo.srt` usa uma legenda local;
 **Mixagem:** com separação, o instrumental cede espaço (−6 dB) só enquanto a
 dublagem toca e volta ao normal fora dela; o volume final é casado com o do
 áudio original (mesmo RMS), e um limitador suave segura os picos sem abaixar o
-vídeo inteiro. Trechos de transcrição mais longos que 8 s são quebrados antes
+vídeo inteiro. Com a voz do ator isolada, cada fala dublada segue o volume
+da fala dele (o grito sai mais alto, o sussurro mais baixo, entre −6 e +9 dB
+em torno da mediana) e o diálogo dublado nunca fica abaixo do nível médio da
+voz original. Trechos de transcrição mais longos que 8 s são quebrados antes
 da tradução (pontuação → vírgulas → palavras), para qualquer transcritor; com
 `-v` cada trecho aparece no log com janela, duração do TTS, velocidade e
 transbordo — é por aí que se descobre por que um cue saiu mudo ou corrido.

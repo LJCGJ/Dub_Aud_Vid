@@ -176,6 +176,10 @@ pub struct PipelineConfig {
     /// vez de deixar a mix mais baixa que a faixa original do vídeo.
     #[serde(default = "default_true")]
     pub match_loudness: bool,
+    /// Cada fala dublada segue o volume da fala do ator: o grito sai mais
+    /// alto e o sussurro mais baixo, em vez de todas no mesmo nível.
+    #[serde(default = "default_true")]
+    pub follow_actor_level: bool,
     /// Acima disto (caracteres de tradução por segundo de fala original) a
     /// frase sairia corrida; tenta-se uma tradução mais curta. As vozes em
     /// português falam ~14,5 caracteres/s em ritmo normal.
@@ -225,6 +229,7 @@ impl Default for PipelineConfig {
             overlap_gain: 0.6,
             content: ContentMode::Speech,
             match_loudness: true,
+            follow_actor_level: true,
             max_chars_per_sec: 16.5,
             max_segment_secs: 8.0,
             timing: TimingConfig::default(),
@@ -616,8 +621,10 @@ impl Pipeline {
         // 5. Time-fit + 6. Mixagem ---------------------------------------------
         let original_voice = if separated && segments.iter().any(Segment::is_singing) { Some(voice_path.clone()) } else { None };
         let reference = job.audio_hq.clone().unwrap_or_else(|| job.audio.clone());
+        // A voz isolada do ator, para a dublagem seguir o volume de cada fala.
+        let actor_voice = (separated && self.config.follow_actor_level).then(|| voice_path.clone());
         let mut output =
-            self.fit_and_mix(segments, background_path, original_voice, &reference, ducked, &job.work_dir, &report)?;
+            self.fit_and_mix(segments, background_path, original_voice, actor_voice, &reference, ducked, &job.work_dir, &report)?;
         output.project_segments = project_segments;
         output.voice_path = voice_path;
         output.separated = separated;
@@ -838,6 +845,7 @@ impl Pipeline {
         mut segments: Vec<Segment>,
         background: Option<PathBuf>,
         original_voice: Option<PathBuf>,
+        actor_voice: Option<PathBuf>,
         reference: &Path,
         ducked: bool,
         work_dir: &Path,
@@ -873,6 +881,9 @@ impl Pipeline {
         let mut speech_windows: Vec<(f64, f64)> = Vec::new();
         let mut sung_windows: Vec<(f64, f64)> = Vec::new();
         let mut dub_ends: Vec<(usize, f64)> = Vec::new();
+        // (início, fim da dublagem, volume da fala do ator, volume da dublada)
+        let actor = actor_voice.as_ref().and_then(|p| AudioBuffer::read_wav(p).ok());
+        let mut levels: Vec<(f64, f64, f32, f32)> = Vec::new();
 
         for (i, (seg, plan)) in segments.iter().zip(&plans).enumerate() {
             self.check_cancel()?;
@@ -895,6 +906,10 @@ impl Pipeline {
             voice_track.mix_at(&a, seg.start, gain)?;
             speech_windows.push((seg.start, seg.start + a.duration()));
             dub_ends.push((seg.index, seg.start + a.duration()));
+            if let Some(actor) = &actor {
+                let theirs = rms_of(&slice(actor, seg.start, seg.end).samples);
+                levels.push((seg.start, seg.start + a.duration(), theirs, rms_of(&a.samples) * gain));
+            }
             // Um log por trecho: é por aqui que se descobre por que um cue saiu
             // mudo, corrido ou atrasado.
             info!(
@@ -918,6 +933,20 @@ impl Pipeline {
             voice_track.highpass(110.0);
             voice_track.peaking_eq(3000.0, 1.0, 3.0);
             voice_track.compress(-24.0, 3.0, 5.0, 120.0);
+        }
+
+        // Depois do compressor, que nivelaria tudo de novo: cada fala vai
+        // para o volume relativo que tinha na voz do ator.
+        let gains = actor_level_gains(&levels);
+        if !gains.is_empty() {
+            apply_window_gains(&mut voice_track, &gains);
+            let (lo, hi) = gains.iter().fold((f32::MAX, f32::MIN), |(lo, hi), g| (lo.min(db(g.2)), hi.max(db(g.2))));
+            info!(
+                falas = gains.len(),
+                de_db = format!("{lo:+.1}"),
+                ate_db = format!("{hi:+.1}"),
+                "volume de cada fala segue o do ator"
+            );
         }
 
         // Nome provisório: quem conduz o trabalho publica como `voice_dubbed.wav`
@@ -968,10 +997,19 @@ impl Pipeline {
         // do fundo enquanto toca, senão "some" dentro da música.
         let voice_rms = voice_track.rms_in_windows(&speech_windows);
         let bg_rms = backgrounds.iter().map(|b| b.rms_in_windows(&speech_windows)).fold(0.0f32, f32::max);
+        // O volume que a voz do ator tinha nas falas dele: a dublagem não
+        // fica mais baixa que isso. Só "6 dB acima da música" deixava o
+        // diálogo quase 7 dB abaixo do original num filme de música baixa.
+        let actor_rms = actor.as_ref().map(|a| {
+            let windows: Vec<(f64, f64)> = segments.iter().filter(|s| !s.is_singing()).map(|s| (s.start, s.end)).collect();
+            a.rms_in_windows(&windows) * self.config.voice_gain
+        });
         if voice_rms > 1e-4 && bg_rms > 1e-4 {
             let before = db(voice_rms) - db(bg_rms);
             let target = self.config.voice_over_music_db;
-            let g = (10f32.powf((target - before) / 20.0)).clamp(0.25, 8.0);
+            let over_music = 10f32.powf((target - before) / 20.0);
+            let as_actor = actor_rms.filter(|r| *r > 1e-4).map(|r| r / voice_rms).unwrap_or(0.0);
+            let g = over_music.max(as_actor).clamp(0.25, 8.0);
             voice_track.scale(g);
             let after = before + db(g);
             info!(
@@ -1083,6 +1121,35 @@ fn estimate_speed(source: &str, target: &str, cfg: &TimingConfig) -> f32 {
 fn chars_per_sec(s: &Segment) -> f32 {
     let chars = s.target_text.as_deref().map(|t| t.chars().count()).unwrap_or(0) as f32;
     chars / (s.duration().max(0.2) as f32)
+}
+
+/// Ganho de cada fala para ela ficar, em relação às outras, no volume que
+/// tinha na voz do ator. A mediana fica em 0 dB: o volume geral da dublagem
+/// continua sendo decidido na mixagem. Limites de −6 a +9 dB, para um
+/// sussurro não sumir e um grito não estourar; fala em que o ator quase não
+/// tem voz (medida vazia) fica como está.
+pub fn actor_level_gains(levels: &[(f64, f64, f32, f32)]) -> Vec<(f64, f64, f32)> {
+    let ratios: Vec<Option<f32>> = levels.iter().map(|l| (l.2 > 0.003 && l.3 > 1e-4).then(|| l.2 / l.3)).collect();
+    let Some(mid) = median(ratios.iter().flatten().copied().collect()) else { return Vec::new() };
+    if ratios.iter().flatten().count() < 2 {
+        return Vec::new(); // uma fala só não tem "em relação às outras"
+    }
+    levels.iter().zip(&ratios).map(|(l, r)| (l.0, l.1, r.map(|r| (r / mid).clamp(0.5, 2.82)).unwrap_or(1.0))).collect()
+}
+
+/// Aplica um ganho por janela, com rampas de 20 ms nas bordas.
+fn apply_window_gains(track: &mut AudioBuffer, gains: &[(f64, f64, f32)]) {
+    let sr = track.sample_rate as f64;
+    let ramp = (0.02 * sr) as usize;
+    for (start, end, gain) in gains {
+        let (a, b) = (((start * sr) as usize).min(track.samples.len()), ((end * sr) as usize).min(track.samples.len()));
+        let len = b - a;
+        for (k, v) in track.samples[a..b].iter_mut().enumerate() {
+            let edge = k.min(len - 1 - k);
+            let w = if ramp > 0 && edge < ramp { edge as f32 / ramp as f32 } else { 1.0 };
+            *v *= 1.0 + (gain - 1.0) * w;
+        }
+    }
 }
 
 fn db(x: f32) -> f32 {
@@ -1832,6 +1899,30 @@ mod tests {
         let mut closed = vec![Segment::new(0, 2.0, 10.0, "Thanks."), Segment::new(1, 14.0, 16.0, "Next.")];
         snap_to_voice(&mut closed, &voice);
         assert_eq!(closed[0].start, 2.0);
+    }
+
+    #[test]
+    fn cada_fala_segue_o_volume_do_ator() {
+        // Ator: normal, grito (4x), sussurro (1/10), e uma fala sem voz
+        // medida. A dublagem saiu com todas no mesmo volume.
+        let levels = [
+            (0.0, 1.0, 0.05, 0.02),
+            (2.0, 3.0, 0.2, 0.02),
+            (4.0, 5.0, 0.005, 0.02),
+            (6.0, 7.0, 0.0001, 0.02),
+            (8.0, 9.0, 0.05, 0.02),
+        ];
+        let g = actor_level_gains(&levels);
+        assert!((g[0].2 - 1.0).abs() < 1e-6 && (g[4].2 - 1.0).abs() < 1e-6, "{g:?}");
+        assert!((g[1].2 - 2.82).abs() < 1e-6, "grito limitado a +9 dB: {g:?}");
+        assert!((g[2].2 - 0.5).abs() < 1e-6, "sussurro limitado a −6 dB: {g:?}");
+        assert_eq!(g[3].2, 1.0, "sem voz do ator para medir: fica como está");
+        assert!(actor_level_gains(&levels[..1]).is_empty());
+        // O ganho entra com rampa e não vaza para fora da janela.
+        let mut track = AudioBuffer::new(1000, vec![1.0; 3000]);
+        apply_window_gains(&mut track, &[(1.0, 2.0, 2.0)]);
+        assert_eq!((track.samples[999], track.samples[2000]), (1.0, 1.0));
+        assert!((track.samples[1500] - 2.0).abs() < 1e-6 && track.samples[1001] < 1.2);
     }
 
     #[test]

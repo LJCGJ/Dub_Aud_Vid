@@ -246,3 +246,20 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   Claude. Manual: o Dub abre uma caixa e pergunta nas decisões incertas
   (personagem novo ou o mesmo, gênero incerto). Automático: decide sozinho.
   Vale para o aplicativo e para a CLI.
+- 21/12 (volume): o Leonardo pediu para comparar original e dublado em
+  decibéis e frequência. Medido no trecho de quatro personagens: o diálogo
+  dublado saía 6,7 dB abaixo do original e com todas as falas no mesmo nível
+  (o grito "I'm freaked out" a −15,9 dB saía a −28,5). Causa: a regra "voz
+  6 dB acima da música" ABAIXAVA a voz quando ela já estava mais alta.
+  Correções em `fit_and_mix`: (1) cada fala segue o volume da fala do ator
+  (−6 a +9 dB em torno da mediana, depois do compressor); (2) a voz dublada
+  nunca fica abaixo do nível médio da voz do ator. Resultado: −6,7 → −2,1 dB,
+  variação entre falas 2,2 → 0,9 dB.
+  Medido e NÃO serve para escolher voz: a impressão de voz (WeSpeaker) entre
+  ator em inglês e voz sintética em português fica entre −0,1 e 0,3, no nível
+  do ruído (o Thom deu 0,24 com a pf_dora). O que separa de verdade é o tom:
+  os atores falam muito acima das vozes prontas (Celia 314–356 Hz contra 180
+  da pf_dora; fala de 1:37 a 200 Hz dublada com pm_santa a ~147) e o ajuste
+  automático só sobe/desce 2 semitons porque mais que isso deixou a voz fina.
+  `typical_f0` usa o estimador do pipeline, não o do `dub tone`: os dois dão
+  números diferentes e a tabela não deve ser "corrigida" com o `dub tone`.
