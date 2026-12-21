@@ -259,6 +259,7 @@ pub(crate) fn build_with_project_voices(
                         name: name.to_string(),
                         gender: gender_of(name),
                         f0: typical_f0(name),
+                        reserve: crate::voices::is_reserve(name),
                         backend: VoiceBackend::Own(s),
                     }),
                     Err(e) => warn!("voz '{name}' indisponível ({e})"),
@@ -282,6 +283,7 @@ pub(crate) fn build_with_project_voices(
                             name: n.clone(),
                             gender: gender_of(n),
                             f0: typical_f0(n),
+                            reserve: crate::voices::is_reserve(n),
                             backend: VoiceBackend::Kokoro(k.clone()),
                         });
                     }
@@ -299,6 +301,7 @@ pub(crate) fn build_with_project_voices(
                                         name: n.clone(),
                                         gender: gender_of(n),
                                         f0: typical_f0(n),
+                                        reserve: crate::voices::is_reserve(n),
                                         backend: VoiceBackend::Own(s),
                                     });
                                 }

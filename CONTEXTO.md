@@ -231,3 +231,18 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   página. Aberto só num navegador com o Tauri simulado, não no app real.
   Em aberto: o reconhecimento repete "We're done." e a primeira cópia cai em
   cima do "Oh, God!" de outro personagem; falas com pausas internas.
+- 21/12 (personagens): o Leonardo ouviu o v6 e aprovou a sincronia ("perfeito");
+  reclamou que a dupla do fim do trecho saía com as mesmas vozes do começo.
+  Causa: falas com semelhança 0,10–0,22 ficavam com o personagem mais parecido.
+  Ele não aceita personagem mudando de voz no meio da fala. Regra nova em
+  `speaker.rs::decide`: voz nova com uma fala só entra se a semelhança for
+  < 0,25 (< 0,20 de 0,8 a 1 s), a fala não continuar a frase anterior e não
+  estiver a menos de 2 s de outra do mesmo personagem. Limites medidos em 40
+  locutores do LibriSpeech. Vozes `pf_bela` e `pf_isa` (misturas de pf_dora)
+  como reserva do elenco. No trecho: 2 das 3 falas do fim viraram personagem;
+  a de 1:56 (0,22 em 0,9 s) fica abaixo do que a medida sustenta. Borderlands
+  segue com um personagem só.
+  DECIDIDO pelo Leonardo, ainda por fazer: opção Manual/Automático como a do
+  Claude. Manual: o Dub abre uma caixa e pergunta nas decisões incertas
+  (personagem novo ou o mesmo, gênero incerto). Automático: decide sozinho.
+  Vale para o aplicativo e para a CLI.

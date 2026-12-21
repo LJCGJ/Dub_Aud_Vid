@@ -47,6 +47,19 @@ pub const REJECT: f32 = 0.40;
 pub const MARGIN: f32 = 0.15;
 /// Um grupo só vira personagem com pelo menos duas falas ou este tempo de fala.
 pub const MIN_EVIDENCE_SECS: f64 = 4.0;
+/// Abaixo disso, com qualquer personagem, a fala é de uma voz nova. Medido
+/// em 40 locutores reais (LibriSpeech dev-clean): uma fala de 1 s ou mais
+/// da mesma pessoa fica abaixo de 0,25 em 1 a 2% dos casos (0,5% a partir
+/// de 1,3 s); a de outra pessoa do mesmo sexo, em 85%.
+pub const NEW_VOICE: f32 = 0.25;
+/// O mesmo para falas de 0,8 a 1 s, que medem pior: nelas a mesma pessoa
+/// fica abaixo de 0,20 em cerca de 2% dos casos. Abaixo de 0,8 s a medida
+/// não separa (5% já com 0,25) e a fala nunca vira personagem.
+pub const NEW_VOICE_SHORT: f32 = 0.20;
+const NEW_VOICE_MIN_SECS: f64 = 0.8;
+/// Fala que começa até este tempo depois (ou antes) de outra do mesmo
+/// personagem está colada nela e nunca troca de voz.
+pub const GLUED_SECS: f64 = 2.0;
 /// Duração mínima de um trecho para entrar no agrupamento.
 const MIN_SECS: f64 = 1.0;
 /// Duração mínima para ao menos comparar o trecho com os personagens.
@@ -233,6 +246,17 @@ pub struct SpeakerDecision {
     pub status: SpeakerStatus,
 }
 
+/// Onde a fala está no vídeo: é o que impede a voz de mudar no meio de uma
+/// fala do mesmo personagem.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LineContext {
+    pub start: f64,
+    pub end: f64,
+    /// Índice da fala cuja frase esta continua (a anterior terminou sem
+    /// ponto), se houver.
+    pub continues: Option<usize>,
+}
+
 fn centroid(embeddings: &[Vec<f32>], members: &[usize], skip: Option<usize>) -> Option<Vec<f32>> {
     let dim = embeddings.first()?.len();
     let mut c = vec![0f32; dim];
@@ -267,9 +291,19 @@ fn centroid(embeddings: &[Vec<f32>], members: &[usize], skip: Option<usize>) -> 
 /// - a fala é `Confirmed` quando se parece com um personagem
 ///   ([`CONFIRM`]) e está longe dos outros ([`MARGIN`]); `Unknown` quando
 ///   não se parece com ninguém ([`REJECT`]); `Uncertain` no meio;
-/// - em qualquer caso a fala fica com o personagem mais parecido — a dúvida
-///   não troca a voz para um personagem novo nem herda a da fala anterior.
-pub fn decide(embeddings: &[Vec<f32>], durations: &[f64], clusterable: &[bool]) -> (usize, Vec<SpeakerDecision>) {
+/// - na dúvida a fala fica com o personagem mais parecido — a dúvida não
+///   troca a voz para um personagem novo;
+/// - a fala que continua a frase da anterior fica com o personagem dela;
+/// - uma fala só vira personagem novo quando não se parece com ninguém
+///   ([`NEW_VOICE`]), tem duração para medir e não está colada
+///   ([`GLUED_SECS`]) em outra fala do personagem com que ficaria. Ela
+///   continua marcada `Unknown`, para aparecer na revisão.
+pub fn decide(
+    embeddings: &[Vec<f32>],
+    durations: &[f64],
+    clusterable: &[bool],
+    context: &[LineContext],
+) -> (usize, Vec<SpeakerDecision>) {
     let n = embeddings.len();
     if n == 0 {
         return (0, Vec::new());
@@ -290,7 +324,7 @@ pub fn decide(embeddings: &[Vec<f32>], durations: &[f64], clusterable: &[bool]) 
         let best = groups.iter().max_by(|a, b| secs(a).partial_cmp(&secs(b)).unwrap()).cloned().unwrap_or_default();
         cast.push(best);
     }
-    let decisions = (0..n)
+    let mut decisions: Vec<SpeakerDecision> = (0..n)
         .map(|i| {
             let mut sims: Vec<(f32, usize)> = cast
                 .iter()
@@ -316,7 +350,45 @@ pub fn decide(embeddings: &[Vec<f32>], durations: &[f64], clusterable: &[bool]) 
             SpeakerDecision { speaker, similarity, margin, status }
         })
         .collect();
-    (cast.len(), decisions)
+
+    // Vozes novas. Só entram onde não há como ser "o mesmo personagem
+    // mudando de voz no meio da fala": longe das outras falas dele e fora
+    // de uma frase em andamento.
+    let glued = |i: usize, d: &[SpeakerDecision]| {
+        (0..n).any(|j| {
+            j != i
+                && d[j].speaker == d[i].speaker
+                && (context[i].start - context[j].end).max(context[j].start - context[i].end) < GLUED_SECS
+        })
+    };
+    let fresh: Vec<usize> = (0..n)
+        .filter(|&i| {
+            decisions[i].status == SpeakerStatus::Unknown
+                && durations[i] >= NEW_VOICE_MIN_SECS
+                && decisions[i].similarity < if durations[i] >= MIN_SECS { NEW_VOICE } else { NEW_VOICE_SHORT }
+                && context[i].continues.is_none()
+                && !(cast[decisions[i].speaker].len() == 1 && cast[decisions[i].speaker][0] == i)
+                && !glued(i, &decisions)
+        })
+        .collect();
+    let mut total = cast.len();
+    if !fresh.is_empty() {
+        let fresh_embs: Vec<Vec<f32>> = fresh.iter().map(|i| embeddings[*i].clone()).collect();
+        let labels = cluster(&fresh_embs, SAME_SPEAKER);
+        for (i, l) in fresh.iter().zip(&labels) {
+            decisions[*i].speaker = cast.len() + l;
+        }
+        total += labels.iter().copied().max().unwrap_or(0) + 1;
+    }
+    // Frase em andamento: a continuação fala com a voz de quem a começou.
+    for i in 0..n {
+        if let Some(p) = context[i].continues.filter(|p| *p < n && *p != i) {
+            if decisions[i].status != SpeakerStatus::Confirmed && decisions[i].speaker != decisions[p].speaker {
+                decisions[i].speaker = decisions[p].speaker;
+            }
+        }
+    }
+    (total, decisions)
 }
 
 impl Engine for SpeakerDiarizer {
@@ -346,7 +418,21 @@ impl Diarizer for SpeakerDiarizer {
         }
         let durations: Vec<f64> = idx.iter().map(|i| segments[*i].duration()).collect();
         let clusterable: Vec<bool> = durations.iter().map(|d| *d >= MIN_SECS).collect();
-        let (n_speakers, decisions) = decide(&embs, &durations, &clusterable);
+        // Fala que continua uma frase aberta da anterior (sem ponto no fim e
+        // sem pausa longa entre as duas).
+        let closes = |t: &str| matches!(t.trim_end().chars().last(), Some('.' | '!' | '?' | '…'));
+        let context: Vec<LineContext> = idx
+            .iter()
+            .enumerate()
+            .map(|(k, &i)| {
+                let continues = (k > 0)
+                    .then(|| idx[k - 1])
+                    .filter(|&p| p + 1 == i && !closes(&segments[p].source_text) && segments[i].start - segments[p].end < 12.0)
+                    .map(|_| k - 1);
+                LineContext { start: segments[i].start, end: segments[i].end, continues }
+            })
+            .collect();
+        let (n_speakers, decisions) = decide(&embs, &durations, &clusterable, &context);
         let name = |k: usize| Speaker(format!("falante-{}", k + 1));
         let mut assigned: Vec<Option<usize>> = vec![None; segments.len()];
         for (i, d) in idx.iter().zip(&decisions) {
@@ -360,7 +446,7 @@ impl Diarizer for SpeakerDiarizer {
                     semelhanca = %format!("{:.2}", d.similarity),
                     folga = %format!("{:.2}", d.margin),
                     estado = ?d.status,
-                    "fala sem certeza do falante: mantida com o personagem mais parecido"
+                    "fala sem certeza do falante"
                 );
             }
         }
@@ -445,6 +531,11 @@ mod tests {
         assert!(one.iter().all(|l| *l == 0));
     }
 
+    /// Falas bem separadas no tempo (30 s entre uma e outra).
+    fn apart(n: usize) -> Vec<LineContext> {
+        (0..n).map(|i| LineContext { start: i as f64 * 30.0, end: i as f64 * 30.0 + 3.0, continues: None }).collect()
+    }
+
     fn unit(v: &[f32]) -> Vec<f32> {
         let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
         v.iter().map(|x| x / n).collect()
@@ -457,7 +548,7 @@ mod tests {
         let a = [unit(&[1.0, 0.05, 0.0, 0.0]), unit(&[1.0, 0.0, 0.05, 0.0]), unit(&[1.0, -0.05, 0.0, 0.0])];
         let shout = unit(&[0.45, 0.0, 0.0, 0.89]);
         let embs = vec![a[0].clone(), a[1].clone(), shout, a[2].clone()];
-        let (n, d) = decide(&embs, &[3.0, 3.0, 1.2, 3.0], &[true; 4]);
+        let (n, d) = decide(&embs, &[3.0, 3.0, 1.2, 3.0], &[true; 4], &apart(4));
         assert_eq!(n, 1, "o grito não pode virar personagem");
         assert_eq!(d[2].speaker, 0);
         assert_eq!(d[2].status, SpeakerStatus::Uncertain);
@@ -470,7 +561,7 @@ mod tests {
         let b = [unit(&[0.0, 1.0, 0.05]), unit(&[0.0, 1.0, -0.05])];
         let between = unit(&[0.72, 0.69, 0.0]);
         let embs = vec![a[0].clone(), b[0].clone(), between, a[1].clone(), b[1].clone()];
-        let (n, d) = decide(&embs, &[3.0, 3.0, 0.8, 3.0, 3.0], &[true, true, false, true, true]);
+        let (n, d) = decide(&embs, &[3.0, 3.0, 0.8, 3.0, 3.0], &[true, true, false, true, true], &apart(5));
         assert_eq!(n, 2);
         assert_eq!(d[2].status, SpeakerStatus::Uncertain);
         assert!(d[2].margin < MARGIN);
@@ -479,22 +570,63 @@ mod tests {
     }
 
     #[test]
-    fn a_new_voice_needs_evidence_to_become_a_character() {
+    fn uma_voz_nova_so_entra_longe_das_falas_do_personagem() {
         let a = [unit(&[1.0, 0.05, 0.0]), unit(&[1.0, -0.05, 0.0])];
         let c = unit(&[0.1, 0.0, 1.0]);
-        // Uma fala curta de uma voz nova: sem evidência, fica desconhecida.
-        let (n, d) = decide(&[a[0].clone(), c.clone(), a[1].clone()], &[3.0, 1.5, 3.0], &[true; 3]);
+        let embs = [a[0].clone(), c.clone(), a[1].clone()];
+        // Colada na fala de A (0,5 s depois): pode ser A gritando. Fica com A.
+        let glued = [
+            LineContext { start: 0.0, end: 3.0, continues: None },
+            LineContext { start: 3.5, end: 5.0, continues: None },
+            LineContext { start: 40.0, end: 43.0, continues: None },
+        ];
+        let (n, d) = decide(&embs, &[3.0, 1.5, 3.0], &[true; 3], &glued);
         assert_eq!(n, 1);
-        assert_eq!(d[1].status, SpeakerStatus::Unknown);
-        // A mesma voz falando bastante vira personagem e se confirma.
-        let (n, d) = decide(&[a[0].clone(), c.clone(), a[1].clone()], &[3.0, 5.0, 3.0], &[true; 3]);
+        assert_eq!((d[1].speaker, d[1].status), (0, SpeakerStatus::Unknown));
+        // Longe das falas de A e sem se parecer com ninguém: é outra pessoa.
+        // Continua marcada para revisão.
+        let (n, d) = decide(&embs, &[3.0, 1.5, 3.0], &[true; 3], &apart(3));
         assert_eq!(n, 2);
-        assert_eq!((d[1].speaker, d[1].status), (1, SpeakerStatus::Confirmed));
-        // Ou falando duas vezes.
+        assert_eq!((d[1].speaker, d[1].status), (1, SpeakerStatus::Unknown));
+        assert_eq!((d[0].speaker, d[2].speaker), (0, 0));
+        // Curta demais para medir: não vira personagem.
+        let (n, _) = decide(&embs, &[3.0, 0.7, 3.0], &[true, false, true], &apart(3));
+        assert_eq!(n, 1);
+        // De 0,8 a 1 s o limite é mais apertado: 0,10 passa, 0,22 não.
+        let (n, _) = decide(&embs, &[3.0, 0.9, 3.0], &[true, false, true], &apart(3));
+        assert_eq!(n, 2);
+        let quase = unit(&[0.22, 0.0, 0.975]);
+        let (n, _) = decide(&[a[0].clone(), quase.clone(), a[1].clone()], &[3.0, 0.9, 3.0], &[true, false, true], &apart(3));
+        assert_eq!(n, 1);
+        let (n, _) = decide(&[a[0].clone(), quase, a[1].clone()], &[3.0, 1.5, 3.0], &[true; 3], &apart(3));
+        assert_eq!(n, 2);
+        // Parecida "mais ou menos" (0,33) com A: dúvida não cria personagem.
+        let meio = unit(&[0.35, 0.0, 0.94]);
+        let (n, d) = decide(&[a[0].clone(), meio, a[1].clone()], &[3.0, 1.5, 3.0], &[true; 3], &apart(3));
+        assert_eq!(n, 1);
+        assert_eq!(d[1].speaker, 0);
+        // Duas falas novas parecidas entre si viram um personagem só, confirmado
+        // pelo agrupamento (duas falas são evidência).
         let c2 = unit(&[0.0, 0.1, 1.0]);
-        let (n, d) = decide(&[a[0].clone(), c, a[1].clone(), c2], &[3.0, 1.5, 3.0, 1.5], &[true; 4]);
+        let (n, d) = decide(&[a[0].clone(), c, a[1].clone(), c2], &[3.0, 1.5, 3.0, 1.5], &[true; 4], &apart(4));
         assert_eq!(n, 2);
         assert!(d.iter().all(|x| x.status == SpeakerStatus::Confirmed));
+    }
+
+    #[test]
+    fn a_continuacao_da_frase_fica_com_quem_a_comecou() {
+        let a = [unit(&[1.0, 0.05, 0.0]), unit(&[1.0, -0.05, 0.0])];
+        let b = [unit(&[0.0, 1.0, 0.05]), unit(&[0.0, 1.0, -0.05])];
+        // A quinta fala continua a frase da quarta (de A), 8 s depois, e não
+        // se parece com ninguém: sem a regra viraria um personagem novo.
+        let odd = unit(&[0.1, 0.1, 1.0]);
+        let embs = vec![a[0].clone(), b[0].clone(), b[1].clone(), a[1].clone(), odd];
+        let mut ctx = apart(5);
+        ctx[4] = LineContext { start: 101.0, end: 102.2, continues: Some(3) };
+        let (n, d) = decide(&embs, &[3.0, 3.0, 3.0, 3.0, 1.2], &[true; 5], &ctx);
+        assert_eq!(n, 2);
+        assert_eq!(d[4].speaker, d[3].speaker);
+        assert_eq!(d[4].status, SpeakerStatus::Unknown);
     }
 
     #[test]

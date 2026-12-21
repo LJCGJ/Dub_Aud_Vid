@@ -98,7 +98,7 @@ Sobre a conversão de modelos de tradução (`models.yml`) e variáveis de ambie
   `DUB_ESPEAK_DATA`, ou a do pacote Python `piper-tts` até a versão 1.8; as
   seguintes não trazem mais a pasta). O `dub doctor` mostra
   o que foi encontrado.
-- **Kokoro** (nativo, no mesmo ONNX Runtime): `--voice pf_dora` (fem.) / `pm_alex`, `pm_santa`. Com `--voice auto` entra sozinho no elenco.
+- **Kokoro** (nativo, no mesmo ONNX Runtime): `--voice pf_dora` (fem.) / `pm_alex`, `pm_santa`. `pf_bela` e `pf_isa` são misturas de `pf_dora` com o timbre de outra voz do pacote: no modo automático só entram quando há mais de uma personagem feminina. Com `--voice auto` entra sozinho no elenco.
 - **XTTS** (engine Python opcional, `--tts xtts`): fora do fluxo padrão e de todos os níveis de qualidade. O Dub não clona vozes; além disso, a licença do modelo é não comercial.
 
 ## Arquivos intermediários
@@ -166,7 +166,17 @@ com a voz média de cada personagem e sai como *confirmada* (parecida com um e
 longe dos outros), *incerta* (parecida, mas sem folga) ou *desconhecida* (não
 se parece com ninguém, ou é curta demais para medir). Um grupo só vira
 personagem — e ganha voz própria — com duas falas ou 4 s de fala; um grito ou
-sussurro isolado continua com o personagem mais parecido. As falas não
+sussurro isolado continua com o personagem mais parecido.
+
+**Voz nova com uma fala só:** uma fala vira personagem novo sozinha quando
+não se parece com ninguém (semelhança abaixo de 0,25; abaixo de 0,20 se tiver
+entre 0,8 e 1 s), não continua a frase da fala anterior e não está a menos de
+2 s de outra fala do personagem com que ficaria. Assim a voz nunca muda no
+meio de uma fala do mesmo personagem. A fala que continua uma frase aberta
+fica com quem a começou. Os limites foram medidos em 40 locutores reais
+(LibriSpeech dev-clean): com 1 s ou mais, a mesma pessoa fica abaixo de 0,25
+em 1 a 2% das falas, e outra pessoa do mesmo sexo em 85%. Essas falas saem
+marcadas para revisão. As falas não
 confirmadas são listadas no fim (`⚠ N falas sem certeza do falante`) com o
 minuto de cada uma. Os limites (0,50 de semelhança, 0,15 de folga) foram
 calibrados com 51 falas de três vozes; no teste narrador → personagem →

@@ -145,12 +145,28 @@ pub fn typical_f0(voice: &str) -> f32 {
         "pf_dora" => 188.0,
         "pm_alex" => 130.0,
         "pm_santa" => 135.0,
+        "pf_bela" => 192.0,
+        "pf_isa" => 198.0,
         "pt_BR-faber-medium" => 188.0,
         "pt_BR-edresson-low" => 120.0,
         "pt_BR-cadu-medium" => 125.0,
         "pt_BR-jeff-medium" => 125.0,
         v if is_kokoro_voice(v) && v.as_bytes()[1] == b'f' => 200.0,
         _ => 130.0,
+    }
+}
+
+/// Voz de reserva: só entra quando as vozes prontas do mesmo gênero já têm
+/// dono, para o primeiro personagem de cada gênero continuar com a de sempre.
+pub fn is_reserve(voice: &str) -> bool {
+    #[cfg(feature = "native")]
+    {
+        dub_native::kokoro::is_blend(voice)
+    }
+    #[cfg(not(feature = "native"))]
+    {
+        let _ = voice;
+        false
     }
 }
 
@@ -175,6 +191,8 @@ pub struct VoiceCandidate {
     pub name: String,
     pub gender: Gender,
     pub f0: f32,
+    /// Só usada quando as outras do mesmo gênero acabam.
+    pub reserve: bool,
     pub backend: VoiceBackend,
 }
 
@@ -219,7 +237,8 @@ impl VoiceRouter {
 
     /// Índice da candidata para um trecho. Com falante identificado, a escolha
     /// é feita uma vez por falante: entre as vozes do mesmo gênero ainda sem
-    /// dono, a de tom mais próximo; se todas têm dono, a mais próxima.
+    /// dono, a de tom mais próximo (as de reserva só depois das outras); se
+    /// todas têm dono, a mais próxima.
     fn pick_index(&self, speaker: Option<&str>, gender: Option<Gender>, f0: Option<f32>) -> usize {
         let mut cast = self.cast.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(i) = speaker.and_then(|s| cast.get(s).copied()) {
@@ -236,7 +255,8 @@ impl VoiceRouter {
         };
         let nearest = |ids: &[usize]| ids.iter().copied().min_by(|a, b| dist(*a).partial_cmp(&dist(*b)).unwrap());
         let free: Vec<usize> = pool.iter().copied().filter(|i| !cast.values().any(|v| v == i)).collect();
-        let chosen = nearest(&free).or_else(|| nearest(&pool)).unwrap_or(0);
+        let ready: Vec<usize> = free.iter().copied().filter(|i| !self.candidates[*i].reserve).collect();
+        let chosen = nearest(&ready).or_else(|| nearest(&free)).or_else(|| nearest(&pool)).unwrap_or(0);
         if let Some(s) = speaker {
             cast.insert(s.to_string(), chosen);
             tracing::info!(falante = s, voz = %self.candidates[chosen].name, "voz atribuída ao falante");
@@ -336,6 +356,7 @@ mod tests {
             name: name.into(),
             gender,
             f0,
+            reserve: name.starts_with("reserva"),
             backend: VoiceBackend::Own(Arc::new(Silent)),
         };
         VoiceRouter::new(vec![
@@ -364,6 +385,23 @@ mod tests {
         // Terceiro homem: elenco masculino esgotado, reaproveita a mais próxima.
         let c = r.pick_index(Some("falante-4"), Some(Gender::Male), Some(112.0));
         assert_eq!(r.candidates[c].name, "grave");
+    }
+
+    #[test]
+    fn a_voz_de_reserva_so_entra_quando_as_prontas_acabam() {
+        let mk = |name: &str, f0: f32| VoiceCandidate {
+            name: name.into(),
+            gender: Gender::Female,
+            f0,
+            reserve: name.starts_with("reserva"),
+            backend: VoiceBackend::Own(Arc::new(Silent)),
+        };
+        // A reserva tem o tom mais próximo das duas mulheres, e mesmo assim
+        // a primeira fica com a voz pronta.
+        let r = VoiceRouter::new(vec![mk("reserva", 200.0), mk("pronta", 180.0)]);
+        let a = r.pick_index(Some("falante-1"), Some(Gender::Female), Some(205.0));
+        let b = r.pick_index(Some("falante-2"), Some(Gender::Female), Some(205.0));
+        assert_eq!((r.candidates[a].name.as_str(), r.candidates[b].name.as_str()), ("pronta", "reserva"));
     }
 
     #[test]
@@ -398,6 +436,7 @@ mod tests {
             name: "pt_BR-edresson-low".into(),
             gender: Gender::Male,
             f0: 120.0,
+            reserve: false,
             backend: VoiceBackend::Own(Arc::new(Silent)),
         });
         pin_project_voices(&r, &[character.clone()]).unwrap();

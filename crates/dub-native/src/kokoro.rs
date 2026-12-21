@@ -43,7 +43,24 @@ pub const PT_VOICES: &[(&str, &str, &str)] = &[
     ("pf_dora", "feminina", "Voz feminina, natural, 24 kHz (Kokoro)"),
     ("pm_alex", "masculina", "Voz masculina, natural, 24 kHz (Kokoro)"),
     ("pm_santa", "masculina", "Voz masculina grave, 24 kHz (Kokoro)"),
+    ("pf_bela", "feminina", "Segunda voz feminina (mistura de pf_dora), 24 kHz (Kokoro)"),
+    ("pf_isa", "feminina", "Terceira voz feminina (mistura de pf_dora), 24 kHz (Kokoro)"),
 ];
+
+/// Vozes feitas de duas do arquivo do Kokoro, somadas com peso. Só há uma
+/// voz feminina em português no pacote; a mistura com o timbre de outra voz
+/// dá personagens que não soam iguais e continuam falando português, porque
+/// a pronúncia vem dos fonemas. Medido com o WeSpeaker: cada uma fica a
+/// ~0,6 de `pf_dora` e da outra mistura (duas vozes prontas diferentes do
+/// pacote ficam a 0,55), e o reconhecimento de fala entende as três igual.
+const BLENDS: &[(&str, &[(&str, f32)])] =
+    &[("pf_bela", &[("pf_dora", 0.5), ("af_bella", 0.5)]), ("pf_isa", &[("pf_dora", 0.5), ("bf_isabella", 0.5)])];
+
+/// Voz que é mistura de outras: entra no elenco automático só quando as
+/// vozes prontas do mesmo gênero acabam.
+pub fn is_blend(name: &str) -> bool {
+    BLENDS.iter().any(|(n, _)| *n == name)
+}
 
 /// Nomes do Kokoro têm a forma `<idioma><f|m>_<nome>` (`pf_dora`, `am_adam`);
 /// os do Piper são `pt_BR-…`, então o `_` na 3ª posição não basta.
@@ -154,6 +171,15 @@ fn model_dir() -> Result<PathBuf> {
 /// Lê `voices-v1.0.bin` (um `.npz` do NumPy: zip de arquivos `.npy`) e devolve
 /// o estilo da voz pedida como 510×256 floats.
 fn load_voice(path: &Path, voice: &str) -> Result<Vec<f32>> {
+    if let Some((_, parts)) = BLENDS.iter().find(|(n, _)| *n == voice) {
+        let mut style = vec![0f32; MAX_TOKENS * STYLE_DIM];
+        for (part, weight) in parts.iter() {
+            for (a, b) in style.iter_mut().zip(load_voice(path, part)?) {
+                *a += b * weight;
+            }
+        }
+        return Ok(style);
+    }
     let file = std::fs::File::open(path).map_err(|e| DubError::Audio(format!("abrir {}: {e}", path.display())))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| DubError::Audio(format!("vozes Kokoro: {e}")))?;
     let name = format!("{voice}.npy");
@@ -271,6 +297,12 @@ mod tests {
     #[test]
     fn voice_name_detection() {
         assert!(is_kokoro_voice("pf_dora"));
+        assert!(is_kokoro_voice("pf_bela") && is_blend("pf_bela") && !is_blend("pf_dora"));
+        // Toda mistura está na lista de vozes e seus pesos somam 1.
+        for (name, parts) in BLENDS {
+            assert!(PT_VOICES.iter().any(|(n, _, _)| n == name), "{name}");
+            assert!((parts.iter().map(|(_, w)| w).sum::<f32>() - 1.0).abs() < 1e-6);
+        }
         assert!(is_kokoro_voice("am_adam"));
         assert!(!is_kokoro_voice("pt_BR-faber-medium"));
         assert!(!is_kokoro_voice("auto"));

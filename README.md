@@ -108,7 +108,7 @@ dub video <arquivo|url> [opções]
   --content speech         speech (dubla tudo) | auto (mantém o canto) | music (só legenda na música)
   --subs legenda.srt       legenda SRT/VTT no idioma original, no lugar do whisper
   --no-online-subs         não buscar a legenda do próprio vídeo no YouTube
-  --voice auto             auto (uma voz por personagem, ♂/♀ pelo tom) | pt_BR-faber-medium… ou arquivo .onnx (Piper) | pf_dora, pm_alex, pm_santa (Kokoro)
+  --voice auto             auto (uma voz por personagem, ♂/♀ pelo tom) | pt_BR-faber-medium… ou arquivo .onnx (Piper) | pf_dora, pf_bela, pf_isa, pm_alex, pm_santa (Kokoro)
   --voice-male / --voice-female   vozes usadas pelo modo auto (padrão: faber / pf_dora)
   --device auto            auto | cpu | gpu | split (onde cada etapa roda)
   --performance balanced   eco | balanced | max (quanto do hardware usar)
