@@ -263,3 +263,12 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   automático só sobe/desce 2 semitons porque mais que isso deixou a voz fina.
   `typical_f0` usa o estimador do pipeline, não o do `dub tone`: os dois dão
   números diferentes e a tabela não deve ser "corrigida" com o `dub tone`.
+- 21/12 (elenco): o Leonardo confirmou que o problema das duas últimas vozes
+  era soarem mais artificiais. Vozes do Piper (cadu, jeff) e misturas viraram
+  reserva: personagem novo usa primeiro pm_alex e pm_santa. As duas vozes
+  escolhidas para o trabalho (faber e pf_dora por padrão) nunca são reserva.
+  Fala sem voz do ator é descartada (`drop_silent_lines`): o "Thank you."
+  inventado em 1:10–1:33 virava "Obrigado." e um personagem falso que gastava
+  uma voz. Só vale para falas de 2 s ou mais (no Borderlands um "you did?"
+  de 0,46 s dito baixo caía na regra). Elenco do trecho agora: pf_dora,
+  faber, pm_santa (1:37), pm_alex (1:51).

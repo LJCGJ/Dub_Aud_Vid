@@ -156,18 +156,20 @@ pub fn typical_f0(voice: &str) -> f32 {
     }
 }
 
-/// Voz de reserva: só entra quando as vozes prontas do mesmo gênero já têm
-/// dono, para o primeiro personagem de cada gênero continuar com a de sempre.
-pub fn is_reserve(voice: &str) -> bool {
+/// Voz de reserva: só entra quando as outras do mesmo gênero já têm dono.
+/// São as misturas do Kokoro e as vozes do Piper, que soam mais artificiais
+/// que as do Kokoro (o Leonardo ouviu a diferença no teste de 21/12). As
+/// duas vozes escolhidas para o trabalho nunca são reserva, para o primeiro
+/// personagem de cada gênero continuar com a de sempre.
+pub fn is_reserve(voice: &str, male: &str, female: &str) -> bool {
+    if voice == male || voice == female {
+        return false;
+    }
     #[cfg(feature = "native")]
-    {
-        dub_native::kokoro::is_blend(voice)
-    }
+    let blend = dub_native::kokoro::is_blend(voice);
     #[cfg(not(feature = "native"))]
-    {
-        let _ = voice;
-        false
-    }
+    let blend = false;
+    blend || !is_kokoro_voice(voice)
 }
 
 pub fn gender_of(voice: &str) -> Gender {
@@ -385,6 +387,20 @@ mod tests {
         // Terceiro homem: elenco masculino esgotado, reaproveita a mais próxima.
         let c = r.pick_index(Some("falante-4"), Some(Gender::Male), Some(112.0));
         assert_eq!(r.candidates[c].name, "grave");
+    }
+
+    #[test]
+    fn vozes_do_piper_e_misturas_sao_reserva_menos_as_escolhidas() {
+        let (m, f) = (DEFAULT_MALE_VOICE, "pf_dora");
+        assert!(!is_reserve(m, m, f) && !is_reserve(f, m, f));
+        assert!(is_reserve("pt_BR-cadu-medium", m, f) && is_reserve("pt_BR-jeff-medium", m, f));
+        // Quem escolhe o cadu como voz masculina fica com ele em primeiro.
+        assert!(!is_reserve("pt_BR-cadu-medium", "pt_BR-cadu-medium", f));
+        #[cfg(feature = "native")]
+        {
+            assert!(!is_reserve("pm_alex", m, f) && !is_reserve("pm_santa", m, f));
+            assert!(is_reserve("pf_bela", m, f));
+        }
     }
 
     #[test]

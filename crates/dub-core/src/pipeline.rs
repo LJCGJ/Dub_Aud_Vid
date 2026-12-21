@@ -511,6 +511,10 @@ impl Pipeline {
                 let moved = snap_to_voice(&mut segments, &voice);
                 info!(ajustados = moved, "início/fim das frases alinhados à voz original");
                 log_marks("voz (2ª)", &segments);
+                let silent = drop_silent_lines(&mut segments, &voice);
+                if silent > 0 {
+                    info!(removidas = silent, "falas sem voz do ator descartadas (texto inventado pelo reconhecimento)");
+                }
             }
         }
 
@@ -1231,6 +1235,53 @@ fn log_marks(step: &str, segments: &[Segment]) {
     }
 }
 
+/// Tira as falas em que o ator não fala: o reconhecimento às vezes inventa
+/// um "Thank you." em cima de música ou silêncio, e a dublagem dizia
+/// "Obrigado." onde ninguém abre a boca (e gastava uma voz do elenco com um
+/// personagem que não existe).
+///
+/// O nível de cada fala é o dos seus trechos mais fortes; a referência é a
+/// mediana das falas. Conta como voz o que passa de 15 dB abaixo dela. Sai a
+/// fala de 2 s ou mais em que a voz ocupa menos de 8% da duração. Fala curta
+/// nunca sai por aqui: no Borderlands um "you did?" de 0,46 s, dito baixo,
+/// caía na regra, e perder uma fala de verdade é pior que manter uma
+/// inventada. Precisa de três falas para ter referência e nunca tira todas.
+pub fn drop_silent_lines(segments: &mut Vec<Segment>, voice: &AudioBuffer) -> usize {
+    let frame = 0.02;
+    let n = (frame * voice.sample_rate as f64) as usize;
+    if segments.len() < 3 || n == 0 {
+        return 0;
+    }
+    let frames_of = |s: &Segment| -> Vec<f32> { slice(voice, s.start, s.end).samples.chunks(n).map(rms_of).collect() };
+    let all: Vec<Vec<f32>> = segments.iter().map(frames_of).collect();
+    let level = |f: &Vec<f32>| {
+        let mut v = f.clone();
+        v.sort_by(f32::total_cmp);
+        v.get(v.len() * 3 / 4).copied().unwrap_or(0.0)
+    };
+    let Some(reference) = median(all.iter().map(level).collect()) else { return 0 };
+    if reference < 1e-4 {
+        return 0;
+    }
+    let thr = reference * 0.178;
+    let silent: Vec<bool> = segments
+        .iter()
+        .zip(&all)
+        .map(|(s, f)| {
+            let active = f.iter().filter(|v| **v > thr).count() as f64 * frame;
+            let secs = s.end - s.start;
+            secs >= 2.0 && active < 0.08 * secs
+        })
+        .collect();
+    let gone = silent.iter().filter(|x| **x).count();
+    if gone == 0 || gone == segments.len() {
+        return 0;
+    }
+    let mut keep = silent.iter().map(|x| !x);
+    segments.retain(|_| keep.next().unwrap_or(true));
+    gone
+}
+
 fn is_ghost(s: &Segment) -> bool {
     let letters = s.source_text.chars().filter(|c| c.is_alphanumeric()).count();
     letters < 3 || (s.end - s.start) < 0.25
@@ -1899,6 +1950,48 @@ mod tests {
         let mut closed = vec![Segment::new(0, 2.0, 10.0, "Thanks."), Segment::new(1, 14.0, 16.0, "Next.")];
         snap_to_voice(&mut closed, &voice);
         assert_eq!(closed[0].start, 2.0);
+    }
+
+    #[test]
+    fn fala_sem_voz_do_ator_e_descartada() {
+        // Voz em 1–3 s, 5–6 s e 40–41 s; de 10 a 30 s só um estalo de 0,1 s.
+        let sr = 16_000u32;
+        let mut samples = vec![0.0f32; sr as usize * 45];
+        let mut seed = 7u32;
+        for (i, v) in samples.iter_mut().enumerate() {
+            let t = i as f64 / sr as f64;
+            if (1.0..3.0).contains(&t) || (5.0..6.0).contains(&t) || (40.0..41.0).contains(&t) || (20.0..20.1).contains(&t) {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *v = ((seed >> 9) as f32 / (1u32 << 23) as f32 - 1.0) * 0.3;
+            }
+        }
+        let voice = AudioBuffer::new(sr, samples);
+        let lines = || {
+            vec![
+                Segment::new(0, 1.0, 3.0, "You're a dick, Thom."),
+                Segment::new(1, 5.0, 6.0, "We're done."),
+                Segment::new(2, 10.0, 30.0, "Thank you."),
+                Segment::new(3, 40.0, 41.0, "I heard you."),
+            ]
+        };
+        let mut s = lines();
+        assert_eq!(drop_silent_lines(&mut s, &voice), 1);
+        assert!(s.iter().all(|x| x.source_text != "Thank you."));
+        // Fala baixa (10 dB abaixo das outras) continua: é sussurro, não silêncio.
+        let mut quiet = voice.clone();
+        for v in &mut quiet.samples[5 * sr as usize..6 * sr as usize] {
+            *v *= 0.3;
+        }
+        let mut s = lines();
+        s.remove(2);
+        assert_eq!(drop_silent_lines(&mut s, &quiet), 0);
+        // Fala curta quase sem voz fica: pode ser alguém falando baixo.
+        let mut s = lines();
+        s[2] = Segment::new(2, 10.0, 10.5, "you did?");
+        assert_eq!(drop_silent_lines(&mut s, &voice), 0);
+        // Sem voz em lugar nenhum não há referência: nada sai.
+        let mut s = lines();
+        assert_eq!(drop_silent_lines(&mut s, &AudioBuffer::new(sr, vec![0.0; sr as usize * 45])), 0);
     }
 
     #[test]
