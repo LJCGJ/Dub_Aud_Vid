@@ -195,3 +195,8 @@ table.cast input[type="text"], table.cast select, .lines input[type="text"], .li
 #ab-report table { margin-top: 18px; }
 #ab-report details { margin-bottom: 12px; color: var(--muted); }
 #ab-report summary { cursor: pointer; color: var(--text); }
+
+/* Ondas do projeto: as cores do aplicativo, que é sempre escuro. */
+#project-wave-box { margin-top: 18px; }
+#project-wave-view.wave-view { --wave-surface: var(--bg-2); --wave-text: var(--text); --wave-muted: var(--muted);
+  --wave-grid: var(--line); --wave-actor: #338ced; --wave-dub: #e76624; --wave-gap: var(--text); --wave-band: var(--bg-3); }

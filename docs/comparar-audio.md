@@ -86,6 +86,9 @@ assistindo.
 Precisa da trilha da voz dublada, que o projeto ganha ao ser dublado ou
 redublado nesta versão.
 
+No aplicativo, a mesma vista abre com o botão **Ver ondas** em "Personagens e
+falas". O desenho é um arquivo só (`app/ui/wave.js`), usado pelos dois.
+
 ## Como o ajuste afeta o projeto
 
 A comparação escuta a última exportação. A sugestão usa como referência o áudio de voz do projeto e a síntese bruta em cache, antes do ajuste automático. Por isso o perfil é absoluto e substitui a correção automática daquele personagem. Se a separação ficou desligada, a música pode influenciar a sugestão.

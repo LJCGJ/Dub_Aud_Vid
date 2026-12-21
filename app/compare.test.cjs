@@ -232,3 +232,14 @@ test("prévia não redubla, troca de personagem invalida e aplicar envia uma vez
   nodes["ab-apply"].onclick();
   assert.equal(applied, 1);
 });
+
+test("ondas: relógio, segundos e texto cortado para caber", () => {
+  const { waveClock, waveSecs, waveFit } = require("./ui/wave.js");
+  assert.equal(waveClock(0), "0:00,0");
+  assert.equal(waveClock(98.64), "1:38,6");
+  assert.equal(waveSecs(7.94), "7,9 s");
+  const measure = (s) => s.length * 6;
+  assert.equal(waveFit("Acabamos.", 100, measure), "Acabamos.");
+  assert.equal(waveFit("Estou tendo pesadelos", 60, measure), "Estou ten…");
+  assert.equal(waveFit("Obrigado.", 8, measure), "");
+});

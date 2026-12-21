@@ -419,6 +419,7 @@ impl Pipeline {
             s.source_text = clean_caption_text(&s.source_text);
         }
         segments.retain(|s| !s.source_text.trim().is_empty() && s.end > s.start);
+        log_marks("reconhecimento", &segments);
         // O reconhecimento às vezes marca o início de uma fala muitos segundos
         // antes de a voz começar. Com a voz isolada em mãos, cada trecho vai
         // para onde há voz antes de juntar frases: um trecho esticado assim
@@ -429,7 +430,9 @@ impl Pipeline {
                 // Fronteiras primeiro, enquanto as falas ainda estão coladas
                 // como o reconhecimento as deixou.
                 align_boundaries_to_pauses(&mut segments, &voice);
+                log_marks("fronteiras (1ª)", &segments);
                 snap_to_voice(&mut segments, &voice);
+                log_marks("voz (1ª)", &segments);
             }
         }
         // Frases cortadas no meio pela legenda viram uma só antes da tradução.
@@ -484,6 +487,8 @@ impl Pipeline {
             return Err(DubError::Audio("nenhuma fala detectada".into()));
         }
 
+        log_marks("juntar e quebrar", &segments);
+
         // 3a. Limpeza e alinhamento pela voz isolada ----------------------------
         let before = segments.len();
         segments.retain(|s| !is_ghost(s));
@@ -500,6 +505,7 @@ impl Pipeline {
                 info!(fronteiras = pauses, "fronteiras entre falas levadas para a pausa da voz");
                 let moved = snap_to_voice(&mut segments, &voice);
                 info!(ajustados = moved, "início/fim das frases alinhados à voz original");
+                log_marks("voz (2ª)", &segments);
             }
         }
 
@@ -1149,6 +1155,15 @@ pub fn classify_singing(segments: &mut [Segment], voice: &AudioBuffer, backgroun
 /// Reamostragem linear simples para alinhar sample rate antes da mixagem.
 /// Trecho "fantasma": o whisper às vezes devolve um "E-" ou um "." de 2 s em
 /// cima de música. Sem letras suficientes ou curto demais, não vira dublagem.
+/// Marcas de tempo depois de cada etapa, no nível de depuração: é por aqui
+/// que se descobre qual etapa tirou uma fala do lugar.
+fn log_marks(step: &str, segments: &[Segment]) {
+    if tracing::enabled!(tracing::Level::DEBUG) {
+        let marks: Vec<String> = segments.iter().map(|s| format!("{:.2}-{:.2}", s.start, s.end)).collect();
+        debug!(etapa = step, marcas = marks.join(" "), "marcas de tempo");
+    }
+}
+
 fn is_ghost(s: &Segment) -> bool {
     let letters = s.source_text.chars().filter(|c| c.is_alphanumeric()).count();
     letters < 3 || (s.end - s.start) < 0.25
@@ -1225,8 +1240,25 @@ pub fn align_boundaries_to_pauses(segments: &mut [Segment], voice: &AudioBuffer)
         while e < ceil && rms[e] <= thr {
             e += 1;
         }
+        // Silêncio que vai até o fim da segunda fala (ou vem desde o começo
+        // da primeira) não é pausa entre as duas: é a sobra da marca. Tratá-lo
+        // como pausa dava a voz inteira para uma fala e deixava a outra
+        // dublada no silêncio.
+        let voice_after = rms[e.min(frames - 1)..=idx_of(next.end)].iter().any(|v| *v > thr);
+        let voice_before = rms[idx_of(prev.start)..s.max(1)].iter().any(|v| *v > thr);
+        if !voice_after || !voice_before {
+            continue;
+        }
         let (pause_start, pause_end) = (s as f64 * frame, e as f64 * frame);
-        if pause_end - pause_start < 0.35 || (pause_start..=pause_end).contains(&boundary) {
+        // Entre duas frases (a primeira fecha com ponto) uma pausa curta já
+        // é a troca de frase; no meio de uma frase só vale uma pausa longa.
+        let closed = matches!(prev.source_text.trim_end().chars().last(), Some('.' | '!' | '?' | '…'));
+        // A pausa curta só vale se for silêncio de verdade (5% do pico): numa
+        // voz baixa com resto de música, uma queda de volume no meio da frase
+        // passava por pausa e a fronteira ia parar mais de um segundo adiante.
+        let deep = rms[s..e].split(|v| *v > peak * 0.05).map(|run| run.len()).max().unwrap_or(0) as f64 * frame;
+        let min_pause = if closed && deep >= 0.2 - 1e-9 { 0.2 } else { 0.35 };
+        if pause_end - pause_start < min_pause - 1e-9 || (pause_start..=pause_end).contains(&boundary) {
             continue; // sem pausa clara, ou a fronteira já está nela
         }
         segments[i - 1].end = pause_start.max(prev.start + 0.3);
@@ -1828,6 +1860,37 @@ mod tests {
         assert_eq!(align_boundaries_to_pauses(&mut segs, &voice), 1);
         assert!((segs[0].end - 3.0).abs() < 0.05, "fim {}", segs[0].end);
         assert!((segs[1].start - 4.5).abs() < 0.05, "início {}", segs[1].start);
+        // Pausa curta (0,24 s) entre duas frases, com a marca 0,8 s atrasada:
+        // vale quando a primeira fecha com ponto, não no meio de uma frase.
+        let mut short = vec![0.0f32; sr as usize * 8];
+        for (i, v) in short.iter_mut().enumerate() {
+            let t = i as f64 / sr as f64;
+            if (1.0..1.8).contains(&t) || (2.04..6.0).contains(&t) {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *v = ((seed >> 9) as f32 / (1u32 << 23) as f32 - 1.0) * 0.3;
+            }
+        }
+        let short = AudioBuffer::new(sr, short);
+        let mut two = vec![Segment::new(0, 1.0, 2.84, "I'm freaked out."), Segment::new(1, 2.84, 6.0, "I'm having nightmares.")];
+        assert_eq!(align_boundaries_to_pauses(&mut two, &short), 1);
+        assert!((two[0].end - 1.8).abs() < 0.05 && (two[1].start - 2.04).abs() < 0.05, "{} {}", two[0].end, two[1].start);
+        let mut one = vec![Segment::new(0, 1.0, 2.84, "I'm having"), Segment::new(1, 2.84, 6.0, "nightmares.")];
+        assert_eq!(align_boundaries_to_pauses(&mut one, &short), 0);
+        // A mesma pausa curta, mas com ruído de fundo a 7% do pico: não é
+        // silêncio de verdade, a marca do reconhecimento fica.
+        let mut noisy = short.clone();
+        for (i, v) in noisy.samples.iter_mut().enumerate() {
+            let t = i as f64 / sr as f64;
+            if (1.8..2.04).contains(&t) {
+                *v = if i % 2 == 0 { 0.012 } else { -0.012 };
+            }
+        }
+        let mut two = vec![Segment::new(0, 1.0, 2.84, "I'm freaked out."), Segment::new(1, 2.84, 6.0, "I'm having nightmares.")];
+        assert_eq!(align_boundaries_to_pauses(&mut two, &noisy), 0);
+        // Silêncio no fim da segunda fala não é pausa entre as duas: a voz vai
+        // de 2,04 a 6,0 s e a marca da segunda sobra até 6,5 s.
+        let mut tail = vec![Segment::new(0, 4.6, 5.3, "We're done."), Segment::new(1, 5.4, 6.5, "We're done.")];
+        assert_eq!(align_boundaries_to_pauses(&mut tail, &short), 0, "{} {}", tail[0].end, tail[1].start);
         // Fronteira que já está dentro da pausa: nada muda.
         let mut ok = vec![Segment::new(0, 1.0, 3.5, "a."), Segment::new(1, 3.6, 6.0, "b.")];
         assert_eq!(align_boundaries_to_pauses(&mut ok, &voice), 0);

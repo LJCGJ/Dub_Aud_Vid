@@ -137,6 +137,7 @@
             <p id="project-title" class="muted"></p>
           </div>
           <div class="actions row">
+            <button id="project-wave" class="btn small" title="Mostra a onda da voz do ator e a da dublagem, uma em cima da outra">Ver ondas</button>
             <button id="project-score" class="btn small" title="Compara a voz original de cada personagem com a dublada">Medir semelhança</button>
             <button id="project-add" class="btn small">Novo personagem</button>
             <button id="project-redub" class="btn primary">Redublar</button>
@@ -157,6 +158,11 @@
           <summary>Todas as falas</summary>
           <div id="project-lines" class="lines"></div>
         </details>
+        <div id="project-wave-box" class="hidden">
+          <h3>Ondas: a dublagem encaixa na boca do ator?</h3>
+          <p class="muted">Em cima, a voz do ator; embaixo, a dublagem. Risco alto é som forte, linha reta é silêncio. A faixa do meio marca onde só um dos dois está falando.</p>
+          <div id="project-wave-view"></div>
+        </div>
         <p id="project-status" class="callout warn hidden"></p>
       </div>
 
@@ -380,6 +386,7 @@
   </main>
 
   <script src="acoustics.js"></script>
+  <script src="wave.js"></script>
   <script src="app.js"></script>
   <script src="compare.js"></script>
 </body>

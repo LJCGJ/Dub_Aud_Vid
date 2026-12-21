@@ -418,6 +418,14 @@ pub async fn character_scores(dir: PathBuf) -> CmdResult<Vec<dub_runtime::scorin
         .map_err(|e| e.to_string())?
 }
 
+/// Ondas da voz do ator e da dublagem, para ver onde não encaixam.
+#[tauri::command]
+pub async fn project_wave(dir: PathBuf) -> CmdResult<dub_runtime::wave::Wave> {
+    tauri::async_runtime::spawn_blocking(move || dub_runtime::wave::wave(&dir).map_err(|e| format!("{e:#}")))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn tuning_preview(dir: PathBuf, character: String, reset: bool) -> CmdResult<dub_runtime::tuning::Preview> {
     tauri::async_runtime::spawn_blocking(move || {

@@ -51,6 +51,7 @@ fn main() {
             commands::project_open,
             commands::project_edit,
             commands::character_scores,
+            commands::project_wave,
             commands::tuning_preview,
             commands::project_redub,
         ])

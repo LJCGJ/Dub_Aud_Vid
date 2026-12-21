@@ -22,11 +22,14 @@ pub struct TimingConfig {
     pub max_overflow: f64,
     /// Margem a deixar antes da próxima fala, em segundos.
     pub safety_gap: f64,
+    /// Quanto a dublagem pode passar do fim da fala do ator sem acelerar,
+    /// em segundos. Acima disso a boca parada com voz saindo se nota.
+    pub lip_slack: f64,
 }
 
 impl Default for TimingConfig {
     fn default() -> Self {
-        Self { max_speed: 1.35, min_speed: 0.9, max_overflow: 1.5, safety_gap: 0.15 }
+        Self { max_speed: 1.35, min_speed: 0.9, max_overflow: 1.5, safety_gap: 0.15, lip_slack: 0.25 }
     }
 }
 
@@ -63,14 +66,13 @@ pub fn plan_fit(seg: &Segment, dubbed_len: f64, next_start: Option<f64>, cfg: &T
         return FitPlan { speed, window, overflow: 0.0 };
     }
 
-    // Cabe usando a folga?
-    if dubbed_len <= window {
-        return FitPlan { speed: 1.0, window, overflow: 0.0 };
-    }
-
-    // Precisa acelerar.
-    let needed = (dubbed_len / window) as f32;
-    let speed = needed.min(cfg.max_speed);
+    // Maior que a fala do ator: primeiro acelera para terminar junto com
+    // ele (com uma pequena tolerância), até o limite em que ainda soa
+    // natural. Usar o silêncio seguinte sem acelerar deixava a dublagem
+    // falando quase um segundo com a boca do ator já fechada. O silêncio só
+    // recebe o que sobrar depois de acelerar.
+    let lip = base + cfg.lip_slack.min(gap);
+    let speed = ((dubbed_len / lip) as f32).clamp(1.0, cfg.max_speed);
     let final_len = dubbed_len / speed as f64;
     let overflow = (final_len - window).max(0.0);
 
@@ -132,10 +134,18 @@ mod tests {
     }
 
     #[test]
-    fn uses_gap_before_speeding() {
-        // dub 2.5s, janela 2s, próxima fala em 4s → folga 1.85 → cabe sem acelerar
+    fn acelera_para_terminar_com_o_ator_antes_de_usar_o_silencio() {
+        // dub 2,5 s, ator fala 2 s, próxima fala só em 4 s. Antes a dublagem
+        // ficava em 1,0 e falava 0,5 s com a boca do ator fechada.
         let p = plan_fit(&seg(0.0, 2.0), 2.5, Some(4.0), &TimingConfig::default());
+        assert!((p.speed - 2.5 / 2.25).abs() < 1e-3, "{}", p.speed);
+        assert_eq!(p.overflow, 0.0);
+        // Passa só um pouquinho: não mexe.
+        let p = plan_fit(&seg(0.0, 2.0), 2.2, Some(4.0), &TimingConfig::default());
         assert_eq!(p.speed, 1.0);
+        // Muito maior: vai ao limite e o resto usa o silêncio, sem transbordar.
+        let p = plan_fit(&seg(0.0, 1.2), 2.0, Some(3.0), &TimingConfig::default());
+        assert_eq!(p.speed, 1.35);
         assert_eq!(p.overflow, 0.0);
     }
 

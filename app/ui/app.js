@@ -574,6 +574,35 @@ $("#project-score").addEventListener("click", async () => {
   }
 });
 
+// Ondas do ator e da dublagem. O botão abre e fecha; ao abrir, mede de novo.
+$("#project-wave").addEventListener("click", async () => {
+  if (!project) return;
+  const btn = $("#project-wave"), box = $("#project-wave-box"), st = $("#project-status");
+  if (!box.classList.contains("hidden")) {
+    box.classList.add("hidden");
+    btn.textContent = "Ver ondas";
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = "Desenhando…";
+  try {
+    const wave = await invoke("project_wave", { dir: project.dir });
+    box.classList.remove("hidden");
+    waveView($("#project-wave-view"), wave);
+    btn.textContent = "Esconder ondas";
+    if (projectDirty) {
+      st.textContent = "As ondas mostram a última exportação; as alterações ainda não redubladas não entram nelas.";
+      st.classList.remove("hidden");
+    }
+  } catch (e) {
+    st.textContent = String(e);
+    st.classList.remove("hidden");
+    btn.textContent = "Ver ondas";
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 async function editProject(edit, changesAudio) {
   if (!project) return;
   try {

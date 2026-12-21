@@ -5,184 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ondas da dublagem</title>
 <style>
-  :root {
-    --surface: #ffffff; --text: #191919; --muted: #666666; --grid: #e6e6e6;
-    --actor: #257de0; --dub: #f47230; --gap: #191919; --line: #f4f4f4;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --surface: #191919; --text: #efefef; --muted: #9c9c9c; --grid: #383838;
-            --actor: #338ced; --dub: #e76624; --gap: #efefef; --line: #222222; }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; padding: 20px 24px 32px; background: var(--surface); color: var(--text);
+  body { margin: 0; padding: 20px 24px 32px; background: #ffffff; color: #191919;
          font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   h1 { font-size: 18px; margin: 0 0 4px; font-weight: 600; }
-  p { margin: 0 0 6px; color: var(--muted); max-width: 78ch; }
-  .tiles { display: flex; gap: 28px; margin: 14px 0 10px; flex-wrap: wrap; }
-  .tile b { display: block; font-size: 22px; font-weight: 600; color: var(--text); }
-  .tile span { color: var(--muted); font-size: 12px; }
-  .bar { display: flex; gap: 8px; align-items: center; margin: 10px 0; flex-wrap: wrap; }
-  button { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--grid);
-           border-radius: 6px; padding: 4px 12px; cursor: pointer; }
-  button:hover { border-color: var(--muted); }
-  .legend { display: flex; gap: 18px; margin-left: auto; color: var(--muted); font-size: 12px; }
-  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
-  #wrap { position: relative; display: grid; grid-template-columns: 92px 1fr; }
-  #labels { position: relative; height: 330px; font-size: 12px; color: var(--muted); }
-  #labels div { position: absolute; right: 10px; text-align: right; transform: translateY(-50%); }
-  #labels .strong { color: var(--text); font-size: 13px; }
-  #scroll { overflow-x: auto; overflow-y: hidden; border-left: 1px solid var(--grid); }
-  canvas { display: block; }
-  #tip { position: fixed; pointer-events: none; background: var(--surface); color: var(--text);
-         border: 1px solid var(--grid); border-radius: 6px; padding: 6px 9px; font-size: 12px;
-         max-width: 340px; box-shadow: 0 2px 10px rgba(0,0,0,.14); display: none; z-index: 2; }
-  #tip small { color: var(--muted); display: block; }
-  table { border-collapse: collapse; margin-top: 18px; font-size: 13px; }
-  th, td { text-align: left; padding: 4px 16px 4px 0; border-bottom: 1px solid var(--grid); }
-  th { color: var(--muted); font-weight: 500; }
-  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-  tr.row { cursor: pointer; }
-  tr.row:hover td { background: var(--line); }
+  p { margin: 0 0 6px; color: #666666; max-width: 78ch; }
+  @media (prefers-color-scheme: dark) { body { background: #191919; color: #efefef; } p { color: #9c9c9c; } }
 </style>
 </head>
 <body>
 <h1 id="title"></h1>
 <p>Em cima, a voz do ator; embaixo, a dublagem. Risco alto é som forte, linha reta é silêncio.
 A faixa do meio marca onde só um dos dois está falando: é ali que a dublagem não encaixa na boca.</p>
-<div class="tiles">
-  <div class="tile"><b id="t-gap"></b><span>só um dos dois falando</span></div>
-  <div class="tile"><b id="t-both"></b><span>os dois falando juntos</span></div>
-  <div class="tile"><b id="t-len"></b><span>duração do vídeo</span></div>
-</div>
-<div class="bar">
-  <button id="zoom-out" title="Ver mais tempo de uma vez">−</button>
-  <button id="zoom-in" title="Ver mais detalhe">+</button>
-  <button id="prev">◀ desencaixe anterior</button>
-  <button id="next">próximo desencaixe ▶</button>
-  <div class="legend">
-    <span><i style="background:var(--actor)"></i>Ator (voz original)</span>
-    <span><i style="background:var(--dub)"></i>Dublagem</span>
-    <span><i style="background:var(--gap)"></i>Só um fala</span>
-  </div>
-</div>
-<div id="wrap">
-  <div id="labels">
-    <div class="strong" style="top:118px">Ator<br>(voz original)</div>
-    <div style="top:188px">só um fala</div>
-    <div class="strong" style="top:258px">Dublagem</div>
-  </div>
-  <div id="scroll"><canvas id="c" height="330"></canvas></div>
-</div>
-<div id="tip"></div>
-<table>
-  <thead><tr><th class="num">Início</th><th class="num">Duração</th><th>Quem fala sozinho</th><th>Fala mais próxima</th></tr></thead>
-  <tbody id="rows"></tbody>
-</table>
+<div id="wave"></div>
 <script id="data" type="application/json">__DATA__</script>
 <script>
+__SCRIPT__
 const W = JSON.parse(document.getElementById("data").textContent);
-const $ = (s) => document.querySelector(s);
-const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const clock = (t) => { const m = Math.floor(t / 60), s = t - m * 60; return m + ":" + (s < 10 ? "0" : "") + s.toFixed(1).replace(".", ","); };
-const secs = (t) => t.toFixed(1).replace(".", ",") + " s";
-const canvas = $("#c"), scroll = $("#scroll"), tip = $("#tip");
-const H = 330, TEXT = 62, ACTOR = 118, MID = 188, DUB = 258, AMP = 46, AXIS = 312;
-let pps = 60; // pixels por segundo
-
-$("#title").textContent = W.title ? "Ondas da dublagem: " + W.title : "Ondas da dublagem";
-$("#t-gap").textContent = secs(W.mismatch_seconds);
-$("#t-both").textContent = secs(W.both_seconds);
-$("#t-len").textContent = clock(W.seconds);
-
-const lineAt = (t) => W.lines.find((l) => t >= l.start && t < Math.max(l.end, l.dub_end));
-const nearest = (t) => W.lines.reduce((b, l) => (!b || Math.abs(l.start - t) < Math.abs(b.start - t) ? l : b), null);
-
-function draw() {
-  const dpr = window.devicePixelRatio || 1, width = Math.ceil(W.seconds * pps) + 40;
-  canvas.width = width * dpr; canvas.height = H * dpr;
-  canvas.style.width = width + "px"; canvas.style.height = H + "px";
-  const g = canvas.getContext("2d");
-  g.scale(dpr, dpr); g.clearRect(0, 0, width, H);
-  const x = (t) => t * pps;
-  // falas: faixa de fundo, divisória e texto
-  g.font = "11px system-ui, sans-serif"; g.textBaseline = "alphabetic";
-  W.lines.forEach((l, i) => {
-    if (i % 2 === 0) { g.fillStyle = css("--line"); g.fillRect(x(l.start), TEXT + 6, x(l.end) - x(l.start), AXIS - TEXT - 6); }
-    g.fillStyle = css("--grid"); g.fillRect(x(l.start), TEXT - 44, 1, AXIS - TEXT + 44);
-    const next = W.lines[i + 1], room = (next ? x(next.start) : width) - x(l.start) - 8;
-    g.fillStyle = css("--muted");
-    let who = l.character, text = l.text;
-    while (text.length > 3 && g.measureText(text).width > room) text = text.slice(0, -4) + "…";
-    if (g.measureText(who).width <= room) g.fillText(who, x(l.start) + 4, TEXT - 30);
-    g.fillStyle = css("--text");
-    if (room > 24) g.fillText(text, x(l.start) + 4, TEXT - 14);
-  });
-  // riscos
-  const bar = Math.max(1, W.step * pps - 1);
-  const lane = (data, mid, color) => {
-    g.fillStyle = color;
-    for (let i = 0; i < data.length; i++) {
-      const h = Math.max(1, (data[i] / 255) * AMP);
-      g.fillRect(i * W.step * pps, mid - h, bar, h * 2);
-    }
-  };
-  lane(W.original, ACTOR, css("--actor"));
-  lane(W.dubbed, DUB, css("--dub"));
-  g.fillStyle = css("--gap");
-  W.mismatches.forEach(([s, e]) => g.fillRect(x(s), MID - 5, Math.max(2, x(e) - x(s)), 10));
-  // eixo do tempo
-  const every = pps >= 90 ? 1 : pps >= 40 ? 2 : pps >= 18 ? 5 : pps >= 8 ? 10 : 30;
-  g.fillStyle = css("--grid"); g.fillRect(0, AXIS, width, 1);
-  g.fillStyle = css("--muted"); g.textBaseline = "top";
-  for (let t = 0; t <= W.seconds; t += every) { g.fillRect(x(t), AXIS, 1, 4); g.fillText(clock(t).replace(",0", ""), x(t) + 3, AXIS + 5); }
-}
-
-function zoom(f) {
-  const center = (scroll.scrollLeft + scroll.clientWidth / 2) / pps;
-  pps = Math.min(240, Math.max(4, pps * f));
-  draw(); scroll.scrollLeft = center * pps - scroll.clientWidth / 2;
-}
-const goTo = (t) => { scroll.scrollTo({ left: Math.max(0, t * pps - scroll.clientWidth / 3), behavior: "smooth" }); };
-function jump(dir) {
-  const now = (scroll.scrollLeft + scroll.clientWidth / 3) / pps + dir * 0.05;
-  const list = W.mismatches.map((m) => m[0]);
-  const target = dir > 0 ? list.find((s) => s > now + 0.1) : [...list].reverse().find((s) => s < now - 0.1);
-  if (target !== undefined) goTo(target);
-}
-$("#zoom-in").onclick = () => zoom(1.5);
-$("#zoom-out").onclick = () => zoom(1 / 1.5);
-$("#next").onclick = () => jump(1);
-$("#prev").onclick = () => jump(-1);
-
-canvas.addEventListener("mousemove", (ev) => {
-  const r = canvas.getBoundingClientRect(), t = (ev.clientX - r.left) / pps;
-  if (t < 0 || t > W.seconds) { tip.style.display = "none"; return; }
-  const i = Math.floor(t / W.step), a = (W.original[i] || 0) > 20, d = (W.dubbed[i] || 0) > 20, l = lineAt(t);
-  const state = a && d ? "os dois falam" : a ? "só o ator fala" : d ? "só a dublagem fala" : "silêncio";
-  tip.textContent = "";
-  const top = document.createElement("b"); top.textContent = clock(t) + " · " + state; tip.append(top);
-  if (l) { const s = document.createElement("small"); s.textContent = (l.character ? l.character + ": " : "") + l.text; tip.append(s); }
-  tip.style.display = "block";
-  tip.style.left = Math.min(ev.clientX + 14, window.innerWidth - tip.offsetWidth - 8) + "px";
-  tip.style.top = ev.clientY + 16 + "px";
-});
-canvas.addEventListener("mouseleave", () => (tip.style.display = "none"));
-
-// tabela: os desencaixes, do maior para o menor
-const rows = $("#rows");
-[...W.mismatches].sort((a, b) => b[1] - b[0] - (a[1] - a[0])).slice(0, 40).forEach(([s, e, who]) => {
-  const tr = document.createElement("tr"); tr.className = "row";
-  const l = lineAt(s) || nearest(s);
-  const cell = (text, cls) => { const td = document.createElement("td"); td.textContent = text; if (cls) td.className = cls; tr.append(td); };
-  cell(clock(s), "num"); cell(secs(e - s), "num");
-  cell(who === "ator" ? "o ator (dublagem calada)" : "a dublagem (ator calado)");
-  cell(l ? l.text : "");
-  tr.onclick = () => { goTo(s); window.scrollTo({ top: 0, behavior: "smooth" }); };
-  rows.append(tr);
-});
-
-window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
-draw();
+document.getElementById("title").textContent = W.title ? "Ondas da dublagem: " + W.title : "Ondas da dublagem";
+waveView(document.getElementById("wave"), W);
 </script>
 </body>
 </html>

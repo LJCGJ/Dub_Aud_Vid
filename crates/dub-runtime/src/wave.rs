@@ -126,10 +126,12 @@ pub fn wave(dir: &Path) -> Result<Wave> {
 /// Página única, que abre sem internet, com as duas ondas e as falas.
 pub fn html(w: &Wave) -> Result<String> {
     let data = serde_json::to_string(w)?.replace("</", "<\\/");
-    Ok(PAGE.replace("__DATA__", &data))
+    // O desenho é o mesmo arquivo que o aplicativo usa na tela do projeto.
+    Ok(PAGE.replace("__SCRIPT__", VIEW).replace("__DATA__", &data))
 }
 
 const PAGE: &str = include_str!("wave.html");
+const VIEW: &str = include_str!("../../../app/ui/wave.js");
 
 #[cfg(test)]
 mod tests {
@@ -192,6 +194,7 @@ mod tests {
         let page = html(&w).unwrap();
         assert!(page.contains("\"original\":[0,255]"));
         assert!(!page.contains("</script><b>"));
-        assert!(!page.contains("__DATA__"));
+        assert!(!page.contains("__DATA__") && !page.contains("__SCRIPT__"));
+        assert!(page.contains("function waveView("));
     }
 }

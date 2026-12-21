@@ -218,3 +218,16 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   dos dois acima de 8% por pelo menos 0,16 s. Trecho de quatro personagens:
   9,0 s (v4) → 7,9 s (v5). Falta a mesma vista no aplicativo e arrastar a fala
   para acertar o tempo.
+- 21/12 (tarde): três correções de sincronia achadas com as ondas. (1) Encaixe:
+  dublagem maior que a fala do ator acelera (até o limite) para terminar com
+  ele, com 0,25 s de tolerância, antes de usar o silêncio seguinte; antes
+  ficava em 1,0 e falava com a boca fechada. (2) Fronteira entre duas frases:
+  pausa de 0,2 s já vale quando a primeira fecha com ponto e o silêncio é de
+  verdade (5% do pico); no meio de frase continua 0,35 s. (3) Silêncio que vai
+  até o fim da segunda fala não é pausa entre as duas. Trecho de quatro
+  personagens: 7,9 → 4,7 s com só um falando; Borderlands 26,6 → 26,0 s.
+  `RUST_LOG=dub_core=debug` mostra as marcas de tempo depois de cada etapa.
+  Ondas no aplicativo: botão "Ver ondas" (`project_wave`), mesmo `wave.js` da
+  página. Aberto só num navegador com o Tauri simulado, não no app real.
+  Em aberto: o reconhecimento repete "We're done." e a primeira cópia cai em
+  cima do "Oh, God!" de outro personagem; falas com pausas internas.
