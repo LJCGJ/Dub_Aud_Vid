@@ -311,3 +311,10 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   YIN, medianas de `voice_fit` em conjuntos diferentes. Versão do workspace
   passou a 0.6.1 (`dub --version` mostrava 0.1.1). A release só copia
   `Dub_*.AppImage` (duas ferramentas do linuxdeploy subiram na 0.6.0).
+- 22/12 (0.6.1 instalada limpa no PC da T2M, só a CLI): máquina limpa da
+  0.1.0/0.4.0 e CLI 0.6.1 em `D:\dub-teste`; `dub doctor` recomenda Alto
+  (8 núcleos, 5,1 GB livres, Iris Xe). PRIMEIRO DA FILA PARA A 0.6.2:
+  `dub doctor` lista em "Modelos instalados" só `whisper`, `voices` e
+  `translate` (lista fixa em `dub-cli/src/main.rs`); faltam `separate`,
+  `kokoro` e `speaker`, que estavam instalados e não apareceram. Listar todos
+  os tipos do catálogo, e conferir se o aplicativo tem a mesma falha.
