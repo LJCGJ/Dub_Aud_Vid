@@ -388,3 +388,27 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   projetos e `dub project list`; menu inicial; "Liberar em todos"; medir o
   disco antes de baixar; disco cheio no meio; `--cleanup` e a configuração
   "ao terminar"; remover modelos; `dub uninstall`; tudo do aplicativo; tema.
+- 22/12 (0.7.0, desenho da manutenção, fechado com o Leonardo; nada disto
+  implementado): PRIMEIRA TELA "Manutenção do Dub" com três opções e o
+  espaço à direita — Reparar o Dub (—), Remover modelos e projetos (soma dos
+  dois), Desinstalar o Dub (peso do programa) — e a barra programa / modelos
+  / projetos no topo. SEGUNDA TELA (desinstalar ou remover): duas linhas,
+  "modelos e vozes" e "projetos", cada uma com caixa de três estados e seta
+  que abre a lista de itens com tamanho; marcar o pai marca todos, escolha
+  parcial mostra o traço, clicar no traço marca todos; tudo desmarcado de
+  início; rodapé com o total. Em "Desinstalar", primeira linha fixa "Programa
+  Dub" já contada. Em "Remover modelos e projetos" não se fala em
+  desinstalar. Os vídeos dublados nunca saem por aqui. REPARO: confere
+  programa e modelos por impressão digital; modelo ruim é baixado de novo;
+  arquivo do programa ruim → executa o instalador GUARDADO NA PASTA do Dub
+  (decisão do Leonardo; o tamanho dele conta como programa, ~570 MB no
+  Windows); se não estiver lá ou estiver alterado, baixa o da mesma versão
+  do GitHub e guarda; só se o download falhar aparece a tela de último caso,
+  com o motivo (sem internet / GitHub não respondeu / versão não existe
+  mais), o que está a salvo, o que continua com defeito e os botões Tentar
+  de novo, Fechar e — no caso do GitHub — "Ver a situação do GitHub", que
+  abre a página de status no navegador (o Leonardo preferiu assim: o
+  navegador traduz). Mesma coisa na CLI (`dub maintenance`, `dub uninstall`)
+  e nos três sistemas; no Windows tentar abrir esta tela pelo desinstalador
+  do sistema; macOS sem teste real. A CONFIRMAR: o NSIS copiar o instalador
+  para a pasta; pkexec no .deb; o Dub.app ir para o Lixo sozinho.
