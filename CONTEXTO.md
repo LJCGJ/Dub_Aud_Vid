@@ -443,3 +443,19 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   botão é "Desinstalar" / "Apagar X" / "Reparar"; o ícone da área de
   trabalho e o atalho saem sempre, sem pergunta. macOS e Linux não têm
   instalador de telas: vale a manutenção por dentro do Dub.
+- 22/12 (numeração e ritmo, decididos com o Leonardo): a família 0.7 cobre
+  a "casa" do Dub, uma versão por assunto, publicada e testada por ele antes
+  da seguinte — 0.7.0 espaço em disco (medir, limpar, lista, "liberar em
+  todos", menu inicial da CLI, aviso de disco cheio); 0.7.1 remover modelos
+  e a aba "Armazenamento" completa; 0.7.2 modo claro e escuro; 0.7.3
+  instalador do Windows em etapas; 0.7.4 desinstalador em etapas e
+  manutenção; 0.7.5 reparo; 0.7.6 botão de atualização e `dub update`;
+  0.7.7–0.7.9 reserva para correções (o 9 é teto de planejamento, não
+  técnico). 0.8.0 fica para a próxima rodada de vozes e dublagem; 1.0.0 para
+  os arquivos de áudio dos jogos. Todas as versões antigas ficam publicadas
+  (13 releases, 0.1.0 a 0.6.1, conferidas hoje). Só pedir a tag com a
+  verificação verde nos três sistemas. EXIGÊNCIA: cada sistema tem de se
+  comportar como um programa profissional daquele sistema (Lixo no macOS,
+  lixeira e gerenciador de pacotes no Linux, desinstalador e atalhos no
+  Windows), não uma adaptação do Windows. O Leonardo vai testar o macOS no
+  computador de um amigo; até lá, macOS só com os testes automáticos.
