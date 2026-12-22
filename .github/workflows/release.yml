@@ -196,8 +196,12 @@ jobs:
       - name: espeak-ng-data (do pacote piper-tts)
         shell: bash
         run: |
-          python -m pip install --quiet piper-tts
-          DATA=$(python -c "import piper,os;print(os.path.join(os.path.dirname(piper.__file__),'espeak-ng-data'))")
+          # Versão fixa: a 1.9 renomeou o pacote (piper -> piper_tts), o que
+          # quebrou este passo, e trouxe dados de fonemas diferentes. A 1.8.0
+          # é a que acompanha o espeak-ng compilado e a dos testes. A busca
+          # olha os dois nomes para a próxima troca não quebrar de novo.
+          python -m pip install --quiet "piper-tts==1.8.0"
+          DATA=$(python -W ignore -c "import importlib.util as u, os, sys; c=[os.path.join(l,'espeak-ng-data') for n in ('piper','piper_tts') for s in [u.find_spec(n)] if s for l in (s.submodule_search_locations or [])]; f=[p for p in c if os.path.isfile(os.path.join(p,'phontab'))]; sys.exit('espeak-ng-data não encontrado no pacote piper-tts') if not f else print(f[0])")
           cp -r "$DATA" resources/espeak-ng-data
           test -f resources/espeak-ng-data/phontab
 
