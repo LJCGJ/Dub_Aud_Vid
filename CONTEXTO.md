@@ -421,3 +421,25 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   quarto motivo da tela de último caso (precisa de X, livre Y), com o botão
   "Liberar espaço". Os modelos no macOS ficam em `~/.cache/dub`, como no
   Linux (`paths.rs`), não em `~/Library/Caches`.
+- 22/12 (desenho de instalação, atualização e reparo, fechado com o
+  Leonardo; nada implementado): ATUALIZAÇÃO — ao abrir, o aplicativo
+  consulta o GitHub; havendo versão nova aparece na tela principal o botão
+  "Atualizar para a X" (invisível sem versão nova; sempre propõe a mais
+  atual); o clique abre uma caixa no meio da tela com a barra verde do
+  download e, no fim, o aviso de reinício (no Windows o aplicativo fecha
+  sozinho para instalar e reabre). Mecanismo: tauri-plugin-updater, com
+  `latest.json` na release; a assinatura é obrigatória (par de chaves do
+  Tauri, a privada como segredo do repositório — passo do Leonardo); só vale
+  de quem já tem a versão com o mecanismo em diante; no Linux cobre o
+  AppImage, o `.deb` leva à página de download. CLI: aviso no máximo uma vez
+  por dia, nunca em script, e `dub update`. REPARO — procura primeiro o
+  instalador da versão instalada (na pasta, depois no GitHub); se essa
+  versão não existir mais, usa a mais atual, avisando que vai atualizar;
+  roda em modo automático; confere pelo SHA256SUMS, sem depender das chaves.
+  INSTALADOR DO WINDOWS em etapas (modelo NSIS próprio): 1 pasta (com o
+  espaço necessário e o livre), 2 atalhos (ícone na área de trabalho e menu
+  Iniciar, com caixa), 3 resumo; o botão é "Próximo" e vira "Instalar" na
+  última. DESINSTALADOR em etapas: 1 as três opções, 2 as caixas; o último
+  botão é "Desinstalar" / "Apagar X" / "Reparar"; o ícone da área de
+  trabalho e o atalho saem sempre, sem pergunta. macOS e Linux não têm
+  instalador de telas: vale a manutenção por dentro do Dub.
