@@ -94,6 +94,15 @@ enum ProjectCmd {
         #[arg(long)]
         cpu: bool,
     },
+    /// Lista todos os projetos e quanto cada um ocupa, do maior para o menor
+    List {
+        /// Abre cada projeto por tipo de arquivo e mostra a pasta dele
+        #[arg(long)]
+        details: bool,
+        /// A lista em JSON, com os tamanhos em bytes
+        #[arg(long)]
+        json: bool,
+    },
     /// Mostra quanto o projeto ocupa no disco, por tipo de arquivo
     Size {
         dir: PathBuf,
@@ -266,6 +275,7 @@ pub fn run(args: ProjectArgs) -> Result<()> {
             }
             redub(RedubRequest { project: dir, output: None, force_cpu: cpu }, Some(preview.change))
         }
+        ProjectCmd::List { details, json } => crate::storage_cmd::list(details, json),
         ProjectCmd::Size { dir, json } => crate::storage_cmd::size(&dir, json),
         ProjectCmd::Clean { dir, keep, yes } => crate::storage_cmd::clean(&dir, keep, yes),
         ProjectCmd::Ask { dir, json, list, answer, no_redub, out, cpu } => {

@@ -177,6 +177,64 @@ fn same(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Onde fica a lista das pastas de projeto. A CLI cria `dub_work` na pasta
+/// em que o comando rodou, então os projetos ficam espalhados pelo disco:
+/// sem a lista não há como achá-los todos.
+fn registry_path() -> Option<PathBuf> {
+    // Nos testes, só com a variável: nenhum teste escreve na lista de verdade.
+    let default = || if cfg!(test) { None } else { dub_core::paths::user_cache_dir().map(|d| d.join("projects.json")) };
+    std::env::var_os("DUB_PROJECTS_FILE").map(PathBuf::from).or_else(default)
+}
+
+fn registry() -> Vec<PathBuf> {
+    registry_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn write_registry(dirs: &[PathBuf]) {
+    let Some(path) = registry_path() else { return };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_vec_pretty(dirs) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+/// Anota a pasta de um projeto na lista. Falhar aqui não atrapalha a
+/// dublagem: o projeto só deixa de aparecer na lista.
+pub fn remember(dir: &Path) {
+    let Ok(dir) = std::path::absolute(dir) else { return };
+    let mut dirs = registry();
+    if !dirs.contains(&dir) {
+        dirs.push(dir);
+        write_registry(&dirs);
+    }
+}
+
+/// Todos os projetos conhecidos, do maior para o menor: os da lista e os da
+/// pasta `dub_work` de onde o comando foi chamado. Pastas que sumiram saem
+/// da lista.
+pub fn projects() -> Vec<Usage> {
+    let mut dirs = registry();
+    let known = dirs.len();
+    dirs.retain(|d| d.is_dir());
+    if dirs.len() != known {
+        write_registry(&dirs);
+    }
+    if let Ok(here) = std::env::current_dir().map(|d| d.join("dub_work")) {
+        for entry in std::fs::read_dir(here).into_iter().flatten().flatten() {
+            if let Ok(dir) = std::path::absolute(entry.path()) {
+                if Project::exists(&dir) && !dirs.contains(&dir) {
+                    dirs.push(dir);
+                }
+            }
+        }
+    }
+    let mut all: Vec<Usage> = dirs.iter().filter_map(|d| measure(d).ok()).filter(|u| u.total() > 0).collect();
+    all.sort_by(|a, b| b.total().cmp(&a.total()).then_with(|| a.title.cmp(&b.title)));
+    all
+}
+
 /// O resultado de uma limpeza.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Cleaned {
@@ -441,6 +499,24 @@ mod tests {
         let err = clean(&dir, Keep::Video, &ff).unwrap_err().to_string();
         assert!(err.contains("em uso"), "{err}");
         assert!(dir.join("a.wav").is_file());
+    }
+
+    #[test]
+    fn a_lista_guarda_os_projetos_e_esquece_os_apagados() {
+        let root = tempfile::tempdir().unwrap();
+        let (dir, _) = project(root.path());
+        let file = root.path().join("projects.json");
+        // Só este teste mexe na variável.
+        std::env::set_var("DUB_PROJECTS_FILE", &file);
+        remember(&dir);
+        remember(&dir);
+        let listed = projects();
+        assert!(listed.iter().any(|u| u.dir == dir && u.title == "teste"), "{listed:?}");
+        assert_eq!(registry().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!projects().iter().any(|u| u.dir == dir));
+        assert!(registry().is_empty());
+        std::env::remove_var("DUB_PROJECTS_FILE");
     }
 
     #[test]

@@ -412,3 +412,12 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   e nos três sistemas; no Windows tentar abrir esta tela pelo desinstalador
   do sistema; macOS sem teste real. A CONFIRMAR: o NSIS copiar o instalador
   para a pasta; pkexec no .deb; o Dub.app ir para o Lixo sozinho.
+- 22/12 (0.7.0, segunda fatia do núcleo, no main): lista de projetos em
+  `projects.json` na pasta do Dub no perfil (`paths::user_cache_dir`, agora
+  pública; `DUB_PROJECTS_FILE` troca o arquivo); `storage::remember` ao
+  dublar, redublar e medir; `storage::projects()` junta a lista com o
+  `dub_work` da pasta atual, tira o que sumiu e ordena do maior para o
+  menor; `dub project list [--details|--json]`. Reparo sem espaço em disco:
+  quarto motivo da tela de último caso (precisa de X, livre Y), com o botão
+  "Liberar espaço". Os modelos no macOS ficam em `~/.cache/dub`, como no
+  Linux (`paths.rs`), não em `~/Library/Caches`.

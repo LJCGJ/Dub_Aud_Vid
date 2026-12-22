@@ -29,8 +29,55 @@ fn print(u: &Usage) {
     }
 }
 
+fn minutes(seconds: f64) -> String {
+    if seconds < 90.0 {
+        format!("{:.0} s", seconds)
+    } else {
+        format!("{:.0} min", seconds / 60.0)
+    }
+}
+
+/// `dub project list`: todos os projetos, do maior para o menor.
+pub fn list(details: bool, json: bool) -> Result<()> {
+    let all = storage::projects();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&all)?);
+        return Ok(());
+    }
+    if all.is_empty() {
+        println!("Nenhum projeto encontrado. Um projeto é criado quando você dubla um vídeo.");
+        return Ok(());
+    }
+    let total: u64 = all.iter().map(Usage::total).sum();
+    let noun = if all.len() == 1 { "projeto" } else { "projetos" };
+    println!("{} {noun} ocupando {}\n", all.len(), human(total));
+    let width = all.iter().map(|u| u.title.chars().count()).max().unwrap_or(0).min(40);
+    for u in &all {
+        let title: String = u.title.chars().take(40).collect();
+        let note = if u.video_only {
+            "   (só o vídeo dublado)"
+        } else if u.compact {
+            "   (compactado)"
+        } else {
+            ""
+        };
+        let time = if u.seconds > 0.0 { minutes(u.seconds) } else { String::new() };
+        println!("  {title:<width$}  {time:>7}  {:>8}{note}", human(u.total()));
+        if details {
+            for (name, bytes) in rows(u).into_iter().filter(|(_, b)| *b > 0) {
+                println!("      {name:<32} {:>8}", human(bytes));
+            }
+            println!("      {}", u.dir.display());
+        }
+    }
+    Ok(())
+}
+
 pub fn size(dir: &Path, json: bool) -> Result<()> {
     let u = storage::measure(dir)?;
+    if !u.video_only {
+        storage::remember(dir);
+    }
     if json {
         println!("{}", serde_json::to_string_pretty(&u)?);
     } else {

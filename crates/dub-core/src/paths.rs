@@ -80,7 +80,9 @@ pub fn install_dir(kind: ModelKind) -> PathBuf {
     user_cache_dir().unwrap_or_else(|| PathBuf::from("models")).join(kind.subdir())
 }
 
-fn user_cache_dir() -> Option<PathBuf> {
+/// A pasta do Dub no perfil do usuário: os modelos, quando não há outra
+/// pasta escolhida, e a lista de projetos.
+pub fn user_cache_dir() -> Option<PathBuf> {
     if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("dub"))
     } else {

@@ -400,7 +400,9 @@ fn save_project(
         on_event(JobEvent::Status { message: format!("projeto anterior guardado em {}", backup.display()) });
     }
     publish_voice_track(work_dir, output)?;
-    p.save()
+    p.save()?;
+    crate::storage::remember(work_dir);
+    Ok(())
 }
 
 /// A trilha da voz dublada sai da mixagem com nome provisório e só toma o
@@ -551,6 +553,7 @@ pub fn redub_with_change(
     project.meta.pending_changes = false;
     publish_voice_track(&project.dir, &output)?;
     project.save()?;
+    crate::storage::remember(&project.dir);
 
     let result = JobResult {
         video: final_path,
