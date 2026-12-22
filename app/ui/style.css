@@ -200,3 +200,19 @@ table.cast input[type="text"], table.cast select, .lines input[type="text"], .li
 #project-wave-box { margin-top: 18px; }
 #project-wave-view.wave-view { --wave-surface: var(--bg-2); --wave-text: var(--text); --wave-muted: var(--muted);
   --wave-grid: var(--line); --wave-actor: #338ced; --wave-dub: #e76624; --wave-gap: var(--text); --wave-band: var(--bg-3); }
+
+/* Modo Manual: a caixa de perguntas. */
+.doubt-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; padding: 24px; z-index: 30; }
+.doubt-box { background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px 22px; width: 100%; max-width: 560px; max-height: 90vh; overflow-y: auto; }
+.doubt-box h2 { margin: 6px 0 4px; font-size: 17px; }
+.doubt-box p { margin: 0 0 12px; }
+.doubt-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; }
+.doubt-head .badge { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 16%, var(--bg-2)); color: var(--warn); }
+.doubt-clips { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.doubt-clip { display: flex; gap: 12px; align-items: center; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; }
+.doubt-clip > div { display: flex; flex-direction: column; min-width: 0; }
+.doubt-clip span { font-size: 13px; overflow-wrap: anywhere; }
+.doubt-status { min-height: 18px; font-size: 13px; color: var(--err); margin: 0 0 8px; }
+.doubt-choices { display: flex; flex-direction: column; gap: 8px; }
+.doubt-choices .btn { text-align: left; white-space: normal; }
+.doubt-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; }

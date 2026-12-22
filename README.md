@@ -133,6 +133,7 @@ dub project confirm <pasta> 6                     # a fala em dúvida estava cer
 dub project add    <pasta> "Claptrap" --voice pf_dora
 dub project voices                                # vozes instaladas
 dub project redub  <pasta>                        # gera o vídeo de novo
+dub project ask    <pasta>                        # pergunta o que ficou em dúvida e refaz o que mudar
 ```
 
 </details>
@@ -148,6 +149,7 @@ dub project redub  <pasta>                        # gera o vídeo de novo
 
 ## Documentação técnica
 
+- [Modo Manual](docs/modo-manual.md) — `--decisions manual`: o Dub dubla e depois pergunta o que ficou em dúvida, deixando ouvir cada trecho.
 - [Como funciona por dentro](docs/como-funciona.md) — pipeline, arquitetura, crates, modelos, uso de hardware e detalhes técnicos (identificação de falantes, transcrição por blocos, gênero pelo tom, mixagem e cache do projeto).
 - [Desenvolvimento e compilação](docs/desenvolvimento.md) — como compilar do código-fonte, dependências de build, variáveis de ambiente, engines em Python, CI, releases e roadmap.
 

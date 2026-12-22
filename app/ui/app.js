@@ -68,7 +68,13 @@ async function init() {
   renderReadiness();
   renderDoctor();
   $("#output-dir").value = settings.output_dir || "";
+  $("#decisions").value = settings.decisions === "manual" ? "manual" : "auto";
 }
+
+$("#decisions").addEventListener("change", async () => {
+  settings.decisions = $("#decisions").value;
+  await saveSettings();
+});
 
 function renderDeviceChip() {
   const chip = $("#device-chip");
@@ -419,9 +425,52 @@ listen("job-event", (ev) => {
   }
 });
 
+// ---------- modo Manual: perguntas depois da dublagem ----------
+// Verdadeiro enquanto roda a redublagem pedida pelas respostas: ao terminar,
+// ela não pergunta de novo o que a pessoa deixou para o Dub decidir.
+let answersRedub = false;
+
+async function askDoubts(dir, fromButton) {
+  const st = $("#project-status");
+  let view;
+  try {
+    view = await invoke("project_doubts", { dir });
+  } catch (e) {
+    if (fromButton) { st.textContent = String(e); st.classList.remove("hidden"); }
+    return;
+  }
+  if (!view.doubts.length) {
+    if (fromButton) { st.textContent = "O Dub não ficou em dúvida em nenhuma decisão deste vídeo."; st.classList.remove("hidden"); }
+    return;
+  }
+  doubtsDialog($("#doubts-overlay"), {
+    doubts: view.doubts,
+    answer: (doubt, choice) => invoke("project_answer", { dir, doubt, choice }),
+    clip: async (c) => {
+      const start = Math.max(0, c.start - 0.05);
+      const bytes = await invoke("comparison_pcm", { path: view.audio, track: 0, start, duration: c.end + 0.05 - start });
+      return Float32Array.from(new Int16Array(bytes), (x) => x / 32768);
+    },
+    done: async ({ answered, changed }) => {
+      await loadProject(dir, fromButton && !lastResult);
+      if (changed > 0 && project) {
+        answersRedub = true;
+        startRedub(null);
+      } else if (answered > 0) {
+        st.textContent = "Respostas gravadas. Nenhuma mudou a dublagem: o vídeo continua como está.";
+        st.classList.remove("hidden");
+      }
+    },
+  });
+}
+
+$("#project-ask").addEventListener("click", () => project && askDoubts(project.dir, true));
+
 function showResult(r) {
   stopJobTimer();
   lastResult = r;
+  const askNow = settings.decisions === "manual" && !answersRedub;
+  answersRedub = false;
   const now = performance.now();
   STAGE_ORDER.forEach((stage) => {
     finishStage(stage, now);
@@ -458,7 +507,7 @@ function showResult(r) {
   if (doubtful > 0) {
     notes.push(`${doubtful} fala(s) ficaram sem certeza do personagem: confira em "Personagens e falas".`);
   }
-  loadProject(r.work_dir, false);
+  loadProject(r.work_dir, false).then(() => askNow && askDoubts(r.work_dir, false));
   if (notes.length) {
     warn.textContent = notes.join(" ");
     warn.classList.remove("hidden");

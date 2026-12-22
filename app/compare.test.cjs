@@ -243,3 +243,14 @@ test("ondas: relógio, segundos e texto cortado para caber", () => {
   assert.equal(waveFit("Estou tendo pesadelos", 60, measure), "Estou ten…");
   assert.equal(waveFit("Obrigado.", 8, measure), "");
 });
+
+test("perguntas: a próxima é a primeira da fila que ainda vale", () => {
+  const { nextDoubt, doubtClock } = require("./ui/doubts.js");
+  const queue = ["repeat:SEG_0009", "speaker:SEG_0008", "speaker:SEG_0015"];
+  const all = queue.map((id) => ({ id }));
+  assert.equal(nextDoubt(queue, all).id, "repeat:SEG_0009");
+  // Tirar a fala repetida desfez a pergunta sobre de quem ela era.
+  assert.equal(nextDoubt(queue.slice(1), [{ id: "speaker:SEG_0015" }]).id, "speaker:SEG_0015");
+  assert.equal(nextDoubt([], all), null);
+  assert.equal(doubtClock(116.6), "1:56");
+});

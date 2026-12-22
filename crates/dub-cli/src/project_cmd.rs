@@ -72,6 +72,28 @@ enum ProjectCmd {
         #[arg(long, requires = "apply")]
         cpu: bool,
     },
+    /// Pergunta o que o Dub decidiu sem ter certeza e redubla o que mudar
+    Ask {
+        dir: PathBuf,
+        /// Só mostra as perguntas pendentes, em JSON
+        #[arg(long, conflicts_with = "answer")]
+        json: bool,
+        /// Só mostra as perguntas pendentes, em texto
+        #[arg(long, conflicts_with_all = ["answer", "json"])]
+        list: bool,
+        /// Responde sem perguntar: id=resposta (pode repetir)
+        #[arg(long, value_name = "ID=RESPOSTA")]
+        answer: Vec<String>,
+        /// Grava as respostas e não redubla agora
+        #[arg(long)]
+        no_redub: bool,
+        /// Arquivo de saída (padrão: o mesmo da última dublagem)
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Força CPU
+        #[arg(long)]
+        cpu: bool,
+    },
     /// Gera o vídeo de novo, sintetizando só as falas que mudaram
     Redub {
         dir: PathBuf,
@@ -227,8 +249,30 @@ pub fn run(args: ProjectArgs) -> Result<()> {
             }
             redub(RedubRequest { project: dir, output: None, force_cpu: cpu }, Some(preview.change))
         }
+        ProjectCmd::Ask { dir, json, list, answer, no_redub, out, cpu } => {
+            if json || list {
+                return crate::ask_cmd::show(&dir, json);
+            }
+            let changed =
+                if answer.is_empty() { crate::ask_cmd::interactive(&dir)? } else { crate::ask_cmd::apply(&dir, &answer)? };
+            after_answers(RedubRequest { project: dir, output: out, force_cpu: cpu }, changed, no_redub)
+        }
         ProjectCmd::Redub { dir, out, cpu } => redub(RedubRequest { project: dir, output: out, force_cpu: cpu }, None),
     }
+}
+
+/// Depois das respostas: redubla só se alguma mudou o áudio.
+pub fn after_answers(req: RedubRequest, changed: usize, no_redub: bool) -> Result<()> {
+    if changed == 0 {
+        eprintln!("✔ nenhuma resposta mudou a dublagem: o vídeo continua como está");
+        return Ok(());
+    }
+    if no_redub {
+        eprintln!("✔ respostas gravadas ({changed} mudam a dublagem); rode `dub project redub` para refazer as falas");
+        return Ok(());
+    }
+    eprintln!("▶ as respostas mudam a dublagem ({changed}): refazendo só as falas afetadas…");
+    redub(req, None)
 }
 
 fn redub(req: RedubRequest, change: Option<dub_runtime::tuning::Change>) -> Result<()> {

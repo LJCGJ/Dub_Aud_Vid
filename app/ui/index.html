@@ -71,6 +71,15 @@
         </div>
 
         <label class="field">
+          <span>Quando o Dub não tiver certeza</span>
+          <select id="decisions">
+            <option value="auto">Automático — o Dub decide sozinho e entrega o vídeo</option>
+            <option value="manual">Manual — o Dub dubla e depois pergunta o que ficou em dúvida</option>
+          </select>
+          <small class="muted">No Manual você ouve cada trecho antes de responder, e só as falas que mudarem são refeitas.</small>
+        </label>
+
+        <label class="field">
           <span>Salvar em</span>
           <div class="input-row">
             <input id="output-dir" type="text" placeholder="(padrão) ao lado do original / pasta Vídeos" spellcheck="false" />
@@ -137,6 +146,7 @@
             <p id="project-title" class="muted"></p>
           </div>
           <div class="actions row">
+ <button id="project-ask" class="btn small" title="Responde as decisões em que o Dub não teve certeza">Responder dúvidas</button>
             <button id="project-wave" class="btn small" title="Mostra a onda da voz do ator e a da dublagem, uma em cima da outra">Ver ondas</button>
             <button id="project-score" class="btn small" title="Compara a voz original de cada personagem com a dublada">Medir semelhança</button>
             <button id="project-add" class="btn small">Novo personagem</button>
@@ -385,8 +395,10 @@
     </section>
   </main>
 
+  <div id="doubts-overlay" class="doubt-overlay hidden"></div>
   <script src="acoustics.js"></script>
   <script src="wave.js"></script>
+  <script src="doubts.js"></script>
   <script src="app.js"></script>
   <script src="compare.js"></script>
 </body>

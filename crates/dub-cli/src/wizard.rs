@@ -19,6 +19,7 @@ pub struct Choices {
     pub whisper_model: String,
     pub voice: String,
     pub content: dub_core::ContentMode,
+    pub decisions: crate::ask_cmd::Decisions,
     pub out: Option<PathBuf>,
 }
 
@@ -174,6 +175,13 @@ pub fn run(initial_source: Option<String>) -> Result<Choices> {
     ];
     let content = pick(&theme, "Tipo de conteúdo", &content_items, 0)?;
 
+    // 5c. Quem decide na dúvida -----------------------------------------------------
+    let decision_items: Vec<(crate::ask_cmd::Decisions, String)> = vec![
+        (crate::ask_cmd::Decisions::Auto, "Automático — o Dub decide sozinho e entrega o vídeo".into()),
+        (crate::ask_cmd::Decisions::Manual, "Manual — o Dub dubla e depois pergunta o que ficou em dúvida".into()),
+    ];
+    let decisions = pick(&theme, "Quando o Dub não tiver certeza", &decision_items, 0)?;
+
     // 6. Saída --------------------------------------------------------------------
     let default_out = default_output_name(&source);
     let out: String = Input::with_theme(&theme).with_prompt("Arquivo de saída (.mp4)").default(default_out).interact_text()?;
@@ -183,7 +191,7 @@ pub fn run(initial_source: Option<String>) -> Result<Choices> {
     eprintln!();
     eprintln!("Comando equivalente (para repetir sem perguntas):");
     eprintln!(
-        "  dub video \"{}\" --device {} --performance {} --quality {} --whisper-model {} --voice {} --content {} -o \"{}\"",
+        "  dub video \"{}\" --device {} --performance {} --quality {} --whisper-model {} --voice {} --content {} --decisions {} -o \"{}\"",
         source,
         device,
         perf_name(performance),
@@ -191,6 +199,7 @@ pub fn run(initial_source: Option<String>) -> Result<Choices> {
         whisper_model,
         voice,
         content,
+        decisions,
         out.display()
     );
     eprintln!();
@@ -198,7 +207,7 @@ pub fn run(initial_source: Option<String>) -> Result<Choices> {
         bail!("cancelado");
     }
 
-    Ok(Choices { source, device, performance, quality, whisper_model, voice, content, out: Some(out) })
+    Ok(Choices { source, device, performance, quality, whisper_model, voice, content, decisions, out: Some(out) })
 }
 
 /// Largura útil do terminal para uma linha de opção. O menu redesenha

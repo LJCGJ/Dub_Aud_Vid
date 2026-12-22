@@ -439,6 +439,7 @@ mod tests {
             gender: None,
             f0_hz: None,
             tuning: None,
+            gender_reviewed: false,
         };
         let ordinary = automatic_voice_names(DEFAULT_MALE_VOICE, DEFAULT_FEMALE_VOICE, &catalog, &[]);
         assert!(!ordinary.iter().any(|v| v == "pt_BR-edresson-low"));

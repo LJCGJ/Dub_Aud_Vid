@@ -9,6 +9,7 @@
 
 pub mod comparison;
 pub mod doctor;
+pub mod doubts;
 pub mod engines;
 pub mod job;
 pub mod level_models;

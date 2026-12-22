@@ -418,6 +418,41 @@ pub async fn character_scores(dir: PathBuf) -> CmdResult<Vec<dub_runtime::scorin
         .map_err(|e| e.to_string())?
 }
 
+/// As decisões em que o Dub não teve certeza, e o áudio para ouvi-las.
+#[derive(Serialize)]
+pub struct DoubtsView {
+    /// O áudio original do projeto, de onde saem os trechos para ouvir.
+    pub audio: PathBuf,
+    pub doubts: Vec<dub_runtime::doubts::Doubt>,
+}
+
+#[tauri::command]
+pub fn project_doubts(dir: PathBuf) -> CmdResult<DoubtsView> {
+    let p = dub_runtime::Project::load(&dir).map_err(|e| format!("{e:#}"))?;
+    Ok(DoubtsView { audio: p.audio_hq().unwrap_or_else(|| p.audio()), doubts: dub_runtime::doubts::doubts(&p) })
+}
+
+#[derive(Serialize)]
+pub struct AnswerResult {
+    /// A resposta muda o áudio: é preciso redublar.
+    pub changed: bool,
+    pub doubts: Vec<dub_runtime::doubts::Doubt>,
+}
+
+/// Grava a resposta de uma pergunta. Não gera áudio: a redublagem refaz só
+/// as falas que as respostas mudaram.
+#[tauri::command]
+pub fn project_answer(dir: PathBuf, doubt: String, choice: String) -> CmdResult<AnswerResult> {
+    let run = || -> anyhow::Result<AnswerResult> {
+        let _lock = dub_runtime::project::ProjectLock::acquire(&dir)?;
+        let mut p = dub_runtime::Project::load(&dir)?;
+        let changed = dub_runtime::doubts::answer(&mut p, &doubt, &choice, &dub_runtime::doubts::installed_voices_by_gender())?;
+        p.save()?;
+        Ok(AnswerResult { changed, doubts: dub_runtime::doubts::doubts(&p) })
+    };
+    run().map_err(|e| format!("{e:#}"))
+}
+
 /// Ondas da voz do ator e da dublagem, para ver onde não encaixam.
 #[tauri::command]
 pub async fn project_wave(dir: PathBuf) -> CmdResult<dub_runtime::wave::Wave> {

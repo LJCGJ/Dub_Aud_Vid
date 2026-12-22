@@ -1,3 +1,4 @@
+mod ask_cmd;
 mod compare_cmd;
 mod models_cmd;
 mod project_cmd;
@@ -134,6 +135,11 @@ struct VideoArgs {
     /// dubla só fala a seco; tradução na legenda)
     #[arg(long, default_value = "speech")]
     content: dub_core::ContentMode,
+    /// Quando o Dub não tiver certeza (de quem é uma fala, se a voz é de
+    /// homem ou de mulher, se uma fala repetida é erro): auto decide sozinho;
+    /// manual dubla e depois pergunta, deixando ouvir cada trecho
+    #[arg(long, value_enum, default_value_t = ask_cmd::Decisions::Auto)]
+    decisions: ask_cmd::Decisions,
     /// Legenda SRT/VTT no idioma original, no lugar da transcrição por áudio
     #[arg(long)]
     subs: Option<PathBuf>,
@@ -201,6 +207,7 @@ fn apply_wizard(a: &mut VideoArgs, initial: Option<String>) -> Result<()> {
     a.whisper_model = Some(c.whisper_model);
     a.voice = Some(c.voice);
     a.content = c.content;
+    a.decisions = c.decisions;
     if a.out.is_none() {
         a.out = c.out;
     }
@@ -323,6 +330,7 @@ fn video(a: VideoArgs) -> Result<()> {
             eprintln!("  atenção: o modelo {whisper_model} só entende inglês, e a origem não foi declarada como inglês (--from)");
         }
     }
+    let decisions = a.decisions;
     let req = JobRequest {
         source: a.source.expect("fonte definida pelo assistente ou pela linha de comando"),
         output: a.out,
@@ -433,6 +441,20 @@ fn video(a: VideoArgs) -> Result<()> {
     eprintln!("  aviso de IA: o vídeo leva nos metadados que a dublagem é sintética; ao publicar, marque também \"conteúdo alterado ou sintético\" na plataforma");
     if r.rushed_segments > 0 {
         eprintln!("  ⚠ {} segmentos acelerados acima de 1.25x (tradução longa)", r.rushed_segments);
+    }
+    // Modo Manual: o vídeo já está pronto com as decisões do Dub; agora ele
+    // pergunta o que ficou em dúvida e refaz só o que as respostas mudarem.
+    if decisions == ask_cmd::Decisions::Manual {
+        if !dialoguer::console::user_attended() {
+            eprintln!(
+                "  modo manual sem terminal interativo: ficaram as decisões do Dub. Para responder depois: dub project ask \"{}\"",
+                r.work_dir.display()
+            );
+            return Ok(());
+        }
+        let changed = ask_cmd::interactive(&r.work_dir)?;
+        let redub = dub_runtime::RedubRequest { project: r.work_dir.clone(), output: None, force_cpu: false };
+        return project_cmd::after_answers(redub, changed, false);
     }
     Ok(())
 }

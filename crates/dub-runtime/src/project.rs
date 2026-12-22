@@ -82,6 +82,10 @@ pub struct Character {
     pub f0_hz: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tuning: Option<dub_core::pipeline::VoiceTuning>,
+    /// O usuário respondeu se a voz é de homem ou de mulher: a pergunta não
+    /// volta.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gender_reviewed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +101,9 @@ pub struct Line {
     /// encaixe no tempo. Ausente em projetos antigos e em falas não dubladas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dub_end: Option<f64>,
+    /// O usuário respondeu que esta fala repetida é do ator mesmo.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repeat_ok: bool,
     #[serde(flatten)]
     pub segment: Segment,
 }
@@ -272,6 +279,7 @@ impl Project {
                         gender: s.gender,
                         f0_hz: s.f0_hz,
                         tuning: None,
+                        gender_reviewed: false,
                     });
                     n - 1
                 });
@@ -283,10 +291,16 @@ impl Project {
                 reviewed: false,
                 pending_audio: false,
                 dub_end: None,
+                repeat_ok: false,
                 segment: s.clone(),
             });
         }
         Self { dir: dir.to_path_buf(), meta, characters, lines }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn clone_for_test(&self) -> Self {
+        Self { dir: self.dir.clone(), meta: self.meta.clone(), characters: self.characters.clone(), lines: self.lines.clone() }
     }
 
     /// Acha um personagem pelo id, pelo nome ou pelo número (1 = o primeiro).
@@ -411,6 +425,7 @@ impl Project {
             gender: None,
             f0_hz: None,
             tuning: None,
+            gender_reviewed: false,
         });
         Ok(id)
     }

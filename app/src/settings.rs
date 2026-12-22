@@ -40,6 +40,14 @@ pub struct Settings {
     pub diarize: bool,
     /// Abrir a pasta ao terminar.
     pub open_when_done: bool,
+    /// Quando o Dub não tem certeza: "auto" (decide sozinho) ou "manual"
+    /// (dubla e depois pergunta).
+    #[serde(default = "default_decisions")]
+    pub decisions: String,
+}
+
+fn default_decisions() -> String {
+    "auto".into()
 }
 
 fn default_true() -> bool {
@@ -68,6 +76,7 @@ impl Default for Settings {
             separate: true,
             diarize: true,
             open_when_done: true,
+            decisions: default_decisions(),
         }
     }
 }

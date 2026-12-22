@@ -272,3 +272,18 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   uma voz. Só vale para falas de 2 s ou mais (no Borderlands um "you did?"
   de 0,46 s dito baixo caía na regra). Elenco do trecho agora: pf_dora,
   faber, pm_santa (1:37), pm_alex (1:51).
+- 22/12 (modo Manual): o Leonardo aprovou o automático ("pra uma versão
+  automática está bom") e pediu Manual/Automático como no Claude, com áudio
+  também na CLI. Feito: `dub-runtime/src/doubts.rs` lista as dúvidas (de quem
+  é a fala, quando não se parece com ninguém; voz de homem ou mulher, quando a
+  leitura fica na margem; fala repetida colada) e grava as respostas; a
+  redublagem refaz só o que mudou. CLI: `dub video --decisions manual`,
+  `dub project ask` (interativo, `--list`, `--json`, `--answer id=resposta`),
+  opção no assistente. O áudio na CLI usa o tocador do sistema (PowerShell
+  SoundPlayer, afplay, paplay/pw-play/aplay/ffplay), sem biblioteca nova, com
+  o tocador padrão como reserva. Aplicativo: seletor na tela de dublar
+  (guardado nas configurações), caixa de perguntas (`app/ui/doubts.js`) e
+  botão "Responder dúvidas". Testado: núcleo por testes; CLI num
+  pseudo-terminal com tocador falso, até a redublagem; aplicativo num
+  navegador com o Tauri simulado. NÃO testado: som de verdade (meu ambiente
+  não tem saída de áudio) e o aplicativo real. Docs: `docs/modo-manual.md`.
