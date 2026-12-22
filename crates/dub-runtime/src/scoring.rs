@@ -95,7 +95,7 @@ pub fn characters(dir: &Path) -> Result<Vec<CharacterScore>> {
         "Este projeto foi dublado sem separar a voz do fundo: a música entraria na medida. Use um nível que separe a voz (Médio ou acima)."
     );
     ensure!(
-        !p.lines.iter().any(|l| l.pending_audio),
+        !p.has_pending(),
         "Há alterações ainda não redubladas: a trilha medida não é a do cadastro atual. Reduble e meça de novo."
     );
     ensure!(

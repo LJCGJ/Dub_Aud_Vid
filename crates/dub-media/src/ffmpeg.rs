@@ -79,8 +79,18 @@ impl Ffmpeg {
         self.clip_pcm(input, track, start, duration, true)
     }
 
+    /// Trecho mono mais longo que se pode pedir. A aba "Comparar áudio" usa
+    /// até 15 s; o modo Manual precisa ouvir uma frase inteira, que pode
+    /// estar partida em duas falas com uma pausa no meio.
+    pub const MAX_MONO_CLIP_SECS: f64 = 60.0;
+
     fn clip_pcm(&self, input: &Path, track: u8, start: f64, duration: f64, stereo: bool) -> Result<Vec<u8>> {
-        if !input.is_file() || track > 1 || !start.is_finite() || start < 0.0 || !(0.05..=15.0).contains(&duration) {
+        if !input.is_file()
+            || track > 1
+            || !start.is_finite()
+            || start < 0.0
+            || !(0.05..=if stereo { 15.0 } else { Self::MAX_MONO_CLIP_SECS }).contains(&duration)
+        {
             return Err(DubError::Media("Confira o arquivo, a faixa e o intervalo escolhido.".into()));
         }
         let mut cmd = Command::new(&self.ffmpeg);
@@ -356,7 +366,10 @@ mod tests {
         assert!(stereo.len().abs_diff(88_200) <= 192);
         assert!(pcm.iter().any(|&x| x != 0));
         assert!(ff.comparison_pcm(&wav, 1, 0.0, 0.5).is_err());
-        assert!(ff.comparison_pcm(&wav, 0, 0.0, 16.0).is_err());
+        // Mono vai até 60 s (o modo Manual ouve frases inteiras); estéreo, 15 s.
+        assert!(ff.comparison_pcm(&wav, 0, 0.0, 61.0).is_err());
+        assert!(ff.comparison_stereo(&wav, 0, 0.0, 16.0).is_err());
+        assert!(ff.comparison_pcm(&wav, 0, 0.0, 16.0).is_ok());
         assert!(ff.comparison_pcm(&wav, 0, 2.0, 0.5).is_err());
         for ext in ["mp3", "m4a", "wav"] {
             let out = dir.join(format!("musica.{ext}"));

@@ -98,7 +98,7 @@ fn listen(dir: &Path, source: &Option<AudioBuffer>, clip: &Clip) {
     };
     match write_clip(dir, source, clip) {
         Ok(path) => {
-            eprintln!("  ♪ tocando: {} — \"{}\"", clip.label, clip.text);
+            eprintln!("  tocando: {}", clip.label);
             if !play(&path) && !open_in_default_player(&path) {
                 eprintln!("  não consegui tocar neste terminal. O trecho está em:\n  {}", path.display());
             }
@@ -114,26 +114,44 @@ enum Item {
     Rest,
 }
 
+fn short(text: &str, max: usize) -> String {
+    let t = text.trim();
+    if t.chars().count() <= max {
+        return t.to_string();
+    }
+    let cut: String = t.chars().take(max - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// As linhas do menu: primeiro o que dá para ouvir, depois as respostas, por
+/// fim a saída. Devolve também onde fica "ouvir esta fala" e onde fica o
+/// palpite do Dub: o cursor começa na primeira e vai para a segunda depois
+/// que a pessoa ouve alguma coisa.
 fn menu(d: &Doubt) -> (Vec<String>, Vec<Item>, usize) {
     let mut labels = Vec::new();
     let mut items = Vec::new();
     for (i, c) in d.clips.iter().enumerate() {
-        labels.push(format!("♪ Ouvir: {}", c.label));
+        // O texto da primeira já está impresso acima do menu.
+        labels.push(if i == 0 {
+            format!("[Ouvir]  {}", c.label)
+        } else {
+            format!("[Ouvir]  {} — \"{}\"", c.label, short(&c.text, 36))
+        });
         items.push(Item::Listen(i));
     }
-    let mut default = 0;
+    let mut guess = labels.len();
     for (i, c) in d.choices.iter().enumerate() {
         if c.id == d.guess {
-            default = labels.len();
-            labels.push(format!("{}  (o Dub escolheu esta)", c.label));
+            guess = labels.len();
+            labels.push(format!("→ {}  (escolha atual do Dub)", c.label));
         } else {
-            labels.push(c.label.clone());
+            labels.push(format!("→ {}", c.label));
         }
         items.push(Item::Choose(i));
     }
-    labels.push("Deixar o Dub decidir o resto".into());
+    labels.push("× Deixar o Dub decidir o resto".into());
     items.push(Item::Rest);
-    (labels, items, default)
+    (labels, items, guess)
 }
 
 /// Pergunta no terminal o que ficou em dúvida e grava as respostas.
@@ -144,7 +162,7 @@ pub fn interactive(dir: &Path) -> Result<usize> {
     }
     let _lock = dub_runtime::project::ProjectLock::acquire(dir)?;
     let mut p = Project::load(dir)?;
-    let pending: Vec<String> = doubts::doubts(&p).into_iter().map(|d| d.id).collect();
+    let mut pending: Vec<String> = doubts::doubts(&p).into_iter().map(|d| d.id).collect();
     if pending.is_empty() {
         eprintln!("O Dub não ficou em dúvida em nenhuma decisão deste vídeo.");
         return Ok(0);
@@ -155,28 +173,46 @@ pub fn interactive(dir: &Path) -> Result<usize> {
     eprintln!("\nO Dub ficou em dúvida em {} decisões. Use ↑/↓ e Enter; dá para ouvir antes de responder.", pending.len());
     let mut changed = 0;
     let mut asked = 0;
-    'questions: for (n, id) in pending.iter().enumerate() {
+    let mut n = 0;
+    'questions: while n < pending.len() {
         // Uma resposta pode desfazer outra pergunta (tirar uma fala, por exemplo):
         // a contagem mostra só as que ainda valem.
         let now = doubts::doubts(&p);
-        let Some(d) = now.iter().find(|d| &d.id == id).cloned() else { continue };
+        let id = pending[n].clone();
+        n += 1;
+        let Some(d) = now.iter().find(|d| d.id == id).cloned() else { continue };
         let left = pending[n..].iter().filter(|id| now.iter().any(|d| &d.id == *id)).count();
         asked += 1;
-        eprintln!("\nPergunta {} de {} · {}", asked, asked - 1 + left, clock(d.at));
+        eprintln!("\nPergunta {} de {} · {}", asked, asked + left, clock(d.at));
+        if let Some(context) = &d.context {
+            eprintln!("  {context}");
+        }
         if let Some(c) = d.clips.first() {
             eprintln!("  \"{}\"", c.text);
         }
         eprintln!("  {}", d.detail);
-        let (labels, items, default) = menu(&d);
+        let (labels, items, guess) = menu(&d);
+        // Começa em "ouvir esta fala"; depois de ouvir, vai para o palpite.
+        let mut cursor = 0;
         loop {
-            let pick = Select::with_theme(&theme).with_prompt(&d.question).items(&labels).default(default).interact()?;
+            let pick = Select::with_theme(&theme).with_prompt(&d.question).items(&labels).default(cursor).interact()?;
             match items[pick] {
-                Item::Listen(i) => listen(dir, &source, &d.clips[i]),
+                Item::Listen(i) => {
+                    listen(dir, &source, &d.clips[i]);
+                    cursor = guess;
+                }
                 Item::Choose(i) => {
                     if doubts::answer(&mut p, &d.id, &d.choices[i].id, &voices)? {
                         changed += 1;
                     }
                     p.save()?;
+                    // Uma resposta também pode criar uma pergunta nova: ela
+                    // entra no fim da fila, em vez de ficar esquecida.
+                    for fresh in doubts::doubts(&p) {
+                        if !pending.contains(&fresh.id) {
+                            pending.push(fresh.id);
+                        }
+                    }
                     break;
                 }
                 Item::Rest => break 'questions,
@@ -231,26 +267,32 @@ mod tests {
     use dub_runtime::doubts::{Choice, DoubtKind};
 
     #[test]
-    fn o_menu_comeca_no_palpite_do_dub_e_tem_ouvir_e_sair() {
-        let clip = |label: &str| Clip { label: label.into(), text: "t".into(), start: 1.0, end: 2.0 };
+    fn o_menu_separa_ouvir_de_responder_e_marca_o_palpite() {
+        let clip = |label: &str, text: &str| Clip { label: label.into(), text: text.into(), start: 1.0, end: 2.0 };
         let d = Doubt {
             id: "speaker:SEG_0003".into(),
             kind: DoubtKind::Speaker,
             question: "De quem é esta fala?".into(),
             detail: String::new(),
+            context: None,
             at: 1.0,
-            clips: vec![clip("A fala em dúvida · 0:01"), clip("Personagem 1 · 0:00")],
+            clips: vec![
+                clip("Esta fala · 0:01", "Não é minha culpa."),
+                clip("Personagem 1 · 0:00", "Olha, Celia, temos que seguir nossas paixões."),
+            ],
             choices: vec![
-                Choice { id: "char:CHAR_001".into(), label: "É Personagem 1".into() },
-                Choice { id: "new".into(), label: "É outra pessoa (personagem novo)".into() },
+                Choice { id: "char:CHAR_001".into(), label: "Fala de Personagem 1".into() },
+                Choice { id: "new".into(), label: "É outra pessoa (criar voz nova)".into() },
             ],
             guess: "char:CHAR_001".into(),
         };
-        let (labels, items, default) = menu(&d);
+        let (labels, items, guess) = menu(&d);
         assert_eq!(labels.len(), 5);
-        assert!(labels[0].starts_with("♪ Ouvir: A fala em dúvida"));
-        assert_eq!(default, 2);
-        assert!(labels[2].contains("o Dub escolheu"));
+        assert_eq!(labels[0], "[Ouvir]  Esta fala · 0:01");
+        assert_eq!(labels[1], "[Ouvir]  Personagem 1 · 0:00 — \"Olha, Celia, temos que seguir nossa…\"");
+        assert_eq!(guess, 2);
+        assert_eq!(labels[2], "→ Fala de Personagem 1  (escolha atual do Dub)");
+        assert_eq!(labels[4], "× Deixar o Dub decidir o resto");
         assert!(matches!(items[4], Item::Rest) && matches!(items[3], Item::Choose(1)) && matches!(items[1], Item::Listen(1)));
     }
 

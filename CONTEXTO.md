@@ -287,3 +287,27 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   pseudo-terminal com tocador falso, até a redublagem; aplicativo num
   navegador com o Tauri simulado. NÃO testado: som de verdade (meu ambiente
   não tem saída de áudio) e o aplicativo real. Docs: `docs/modo-manual.md`.
+- 22/12 (0.6.0 publicada; revisão 056/057 → 0.6.1): a tag v0.6.0 foi criada
+  pelo PowerShell do Leonardo (o ambiente do Claude não cria tags). A release
+  falhou uma vez porque o piper-tts 1.9 renomeou o pacote; fixado em 1.8.0.
+  Depois de publicar, Codex (056) e Gemini (057) revisaram. Do Codex,
+  confirmados e corrigidos: candidatas a voz nova se seguravam umas às outras
+  (`speaker.rs`); ganho por fala dobrado em janelas sobrepostas (agora uma
+  curva única); trocar o gênero não refazia a concordância; trecho mono
+  limitado a 15 s no ffmpeg (agora 60 s); tirar fala repetida não marcava
+  pendência (`meta.pending_changes`, `Project::has_pending`) e apagava
+  personagens vazios criados à mão; número da legenda diferente do número da
+  fala (a legenda usa `index + 1`, e os índices são refeitos depois dos
+  descartes); linha 510 do estilo do Kokoro fora da tabela e tamanho errado só
+  com aviso; frase partida sem limite de tempo (12 s); piso de volume do ator
+  só com fundo audível; cada fala descartada agora é registrada. Do Gemini,
+  aceito: aviso com botão no lugar da caixa automática, "Nenhuma dúvida" dito,
+  contagem no botão, rótulo do personagem com voz e fala, fala anterior como
+  contexto, ordem (repetidas → gênero de quem tem várias falas → de quem é →
+  gênero de quem tem uma), menu da CLI separado em [Ouvir] / → / ×, textos sem
+  jargão, seletor "Decidir sozinho" / "Me perguntar no final". ADIADO: teto de
+  perguntas por vídeo e "mesma resposta para as parecidas" (medir antes num
+  vídeo longo). Em aberto da 053: perfil de `tune` sem vínculo com a voz, dois
+  YIN, medianas de `voice_fit` em conjuntos diferentes. Versão do workspace
+  passou a 0.6.1 (`dub --version` mostrava 0.1.1). A release só copia
+  `Dub_*.AppImage` (duas ferramentas do linuxdeploy subiram na 0.6.0).

@@ -17,6 +17,9 @@ use serde::Serialize;
 const GENDER_MARGIN: f32 = 0.05;
 /// Duas falas iguais só contam como repetição suspeita se vierem coladas.
 const REPEAT_GAP_SECS: f64 = 2.0;
+/// Uma fala só "continua a frase" da anterior se vier logo depois. É o mesmo
+/// limite que a identificação de personagens usa (`speaker.rs`).
+const SAME_SENTENCE_SECS: f64 = 12.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -51,6 +54,8 @@ pub struct Doubt {
     pub kind: DoubtKind,
     pub question: String,
     pub detail: String,
+    /// A fala anterior, para situar a pessoa na cena.
+    pub context: Option<String>,
     /// Instante da fala no vídeo, em segundos.
     pub at: f64,
     pub clips: Vec<Clip>,
@@ -108,13 +113,63 @@ impl Project {
     fn continues_doubt(&self, i: usize) -> bool {
         let Some(prev) = i.checked_sub(1) else { return false };
         let open = !matches!(self.lines[prev].segment.source_text.trim_end().chars().last(), Some('.' | '!' | '?' | '…'));
-        open && self.in_doubt(prev) && self.in_doubt(i) && self.lines[prev].character_id == self.lines[i].character_id
+        open && self.lines[i].segment.start - self.lines[prev].segment.end < SAME_SENTENCE_SECS
+            && self.in_doubt(prev)
+            && self.in_doubt(i)
+            && self.lines[prev].character_id == self.lines[i].character_id
     }
 }
 
-/// O que o Dub decidiu sem ter certeza, na ordem do vídeo.
+/// Corta um texto para caber num rótulo.
+fn short(text: &str, max: usize) -> String {
+    let t = text.trim();
+    if t.chars().count() <= max {
+        return t.to_string();
+    }
+    let cut: String = t.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", cut.trim_end())
+}
+
+impl Project {
+    /// O personagem dito de um jeito que dá para reconhecer sem decorar o
+    /// número: `Personagem 2 (voz masculina · "Olha, Celia, temos que…")`.
+    fn describe(&self, c: &crate::project::Character, sample: Option<&Clip>) -> String {
+        let voice = match c.gender {
+            Some(Gender::Male) => Some("voz masculina".to_string()),
+            Some(Gender::Female) => Some("voz feminina".to_string()),
+            None => None,
+        };
+        let quote = sample.map(|s| format!("\"{}\"", short(&s.text, 34)));
+        let parts: Vec<String> = voice.into_iter().chain(quote).collect();
+        if parts.is_empty() {
+            c.name.clone()
+        } else {
+            format!("{} ({})", c.name, parts.join(" · "))
+        }
+    }
+
+    /// A fala imediatamente anterior, como contexto: num diálogo, ler o que
+    /// veio antes quase sempre diz quem respondeu.
+    fn before(&self, i: usize) -> Option<String> {
+        let prev = &self.lines[i.checked_sub(1)?];
+        let who = prev
+            .character_id
+            .as_deref()
+            .and_then(|id| self.characters.iter().find(|c| c.character_id == id))
+            .map(|c| format!(" · {}", c.name))
+            .unwrap_or_default();
+        Some(format!("Logo antes ({}{who}): \"{}\"", clock(prev.segment.start), short(&spoken(prev), 70)))
+    }
+}
+
+/// O que o Dub decidiu sem ter certeza.
+///
+/// Ordem: primeiro o que resolve mais de uma vez só (falas repetidas, que
+/// podem desfazer outras perguntas, e o gênero de quem tem várias falas),
+/// depois "de quem é a fala" na ordem do vídeo, e por fim o gênero de quem
+/// tem uma fala só, que a pergunta anterior pode ter desfeito.
 pub fn doubts(p: &Project) -> Vec<Doubt> {
-    let mut out: Vec<Doubt> = Vec::new();
+    let mut out: Vec<(u8, Doubt)> = Vec::new();
 
     // De quem é a fala.
     for (i, l) in p.lines.iter().enumerate() {
@@ -130,7 +185,7 @@ pub fn doubts(p: &Project) -> Vec<Doubt> {
         };
         let alone = p.lines_of(&current.character_id).count() == group.len();
         let mut clips = vec![Clip {
-            label: format!("A fala em dúvida · {}", clock(l.segment.start)),
+            label: format!("Esta fala · {}", clock(l.segment.start)),
             text,
             start: l.segment.start,
             end: p.lines[last].segment.end,
@@ -141,37 +196,42 @@ pub fn doubts(p: &Project) -> Vec<Doubt> {
             if own && alone {
                 choices.push(Choice {
                     id: format!("char:{}", c.character_id),
-                    label: format!("É outra pessoa ({}, só com esta fala)", c.name),
+                    label: "Manter como voz separada (só esta fala)".into(),
                 });
                 continue;
             }
             // Só entra como opção quem tem uma fala para comparar de ouvido.
-            let Some(sample) = p.sample_of(&c.character_id, &group) else {
-                if own {
-                    choices.push(Choice { id: format!("char:{}", c.character_id), label: format!("É {}", c.name) });
-                }
+            let sample = p.sample_of(&c.character_id, &group);
+            if sample.is_none() && !own {
                 continue;
-            };
-            clips.push(sample);
-            choices.push(Choice { id: format!("char:{}", c.character_id), label: format!("É {}", c.name) });
+            }
+            choices.push(Choice {
+                id: format!("char:{}", c.character_id),
+                label: format!("Fala de {}", p.describe(c, sample.as_ref())),
+            });
+            clips.extend(sample);
         }
         if !alone {
-            choices.push(Choice { id: "new".into(), label: "É outra pessoa (personagem novo)".into() });
+            choices.push(Choice { id: "new".into(), label: "É outra pessoa (criar voz nova)".into() });
         }
-        out.push(Doubt {
-            id: format!("speaker:{}", l.segment_id),
-            kind: DoubtKind::Speaker,
-            question: "De quem é esta fala?".into(),
-            detail: if alone {
-                "Ela não se parece com nenhum personagem, e o Dub criou um só para ela.".into()
-            } else {
-                format!("Ela não se parece com nenhum personagem. O Dub deixou com {}.", current.name)
+        out.push((
+            2,
+            Doubt {
+                id: format!("speaker:{}", l.segment_id),
+                kind: DoubtKind::Speaker,
+                question: "De quem é esta fala?".into(),
+                detail: if alone {
+                    "Esta voz não parece com a de ninguém no vídeo. Por enquanto, o Dub criou um personagem só para ela.".into()
+                } else {
+                    format!("Esta voz ficou diferente das outras. Por enquanto, o Dub usou a voz de {}.", current.name)
+                },
+                context: p.before(i),
+                at: l.segment.start,
+                clips,
+                choices,
+                guess: format!("char:{}", current.character_id),
             },
-            at: l.segment.start,
-            clips,
-            choices,
-            guess: format!("char:{}", current.character_id),
-        });
+        ));
     }
 
     // Voz de homem ou de mulher.
@@ -188,24 +248,31 @@ pub fn doubts(p: &Project) -> Vec<Doubt> {
         else {
             continue;
         };
-        out.push(Doubt {
-            id: format!("gender:{}", c.character_id),
-            kind: DoubtKind::Gender,
-            question: format!("A voz de {} é de homem ou de mulher?", c.name),
-            detail: "A leitura da voz ficou no meio da escala.".into(),
-            at: longest.segment.start,
-            clips: vec![Clip {
-                label: format!("{} · {}", c.name, clock(longest.segment.start)),
-                text: spoken(longest),
-                start: longest.segment.start,
-                end: longest.segment.end,
-            }],
-            choices: vec![
-                Choice { id: "male".into(), label: "Voz de homem".into() },
-                Choice { id: "female".into(), label: "Voz de mulher".into() },
-            ],
-            guess: if gender == Gender::Male { "male" } else { "female" }.into(),
-        });
+        let many = p.lines_of(&c.character_id).count() > 1;
+        out.push((
+            if many { 1 } else { 3 },
+            Doubt {
+                id: format!("gender:{}", c.character_id),
+                kind: DoubtKind::Gender,
+                question: format!("A voz de {} é de homem ou de mulher?", c.name),
+                detail:
+                    "Não deu para saber pelo som se esta voz é masculina ou feminina. Ouça para escolher a voz certa na dublagem."
+                        .into(),
+                context: None,
+                at: longest.segment.start,
+                clips: vec![Clip {
+                    label: format!("{} · {}", c.name, clock(longest.segment.start)),
+                    text: spoken(longest),
+                    start: longest.segment.start,
+                    end: longest.segment.end,
+                }],
+                choices: vec![
+                    Choice { id: "male".into(), label: "Voz de homem".into() },
+                    Choice { id: "female".into(), label: "Voz de mulher".into() },
+                ],
+                guess: if gender == Gender::Male { "male" } else { "female" }.into(),
+            },
+        ));
     }
 
     // Fala repetida.
@@ -222,39 +289,36 @@ pub fn doubts(p: &Project) -> Vec<Doubt> {
             continue;
         }
         let clip = |l: &crate::project::Line, which: &str| Clip {
-            label: format!("A {which} · {}", clock(l.segment.start)),
+            label: format!("{which} vez · {}", clock(l.segment.start)),
             text: spoken(l),
             start: l.segment.start,
             end: l.segment.end,
         };
-        out.push(Doubt {
-            id: format!("repeat:{}", b.segment_id),
-            kind: DoubtKind::Repeat,
-            question: "O ator diz esta fala duas vezes?".into(),
-            detail: format!(
-                "\"{}\" aparece duas vezes seguidas. O reconhecimento às vezes repete uma fala por engano.",
-                a.segment.source_text.trim()
-            ),
-            at: a.segment.start,
-            clips: vec![clip(a, "primeira"), clip(b, "segunda")],
-            choices: vec![
-                Choice { id: "keep".into(), label: "Diz duas vezes: manter as duas".into() },
-                Choice { id: "drop_first".into(), label: format!("É engano: tirar a primeira ({})", clock(a.segment.start)) },
-                Choice { id: "drop_second".into(), label: format!("É engano: tirar a segunda ({})", clock(b.segment.start)) },
-            ],
-            guess: "keep".into(),
-        });
+        out.push((
+            0,
+            Doubt {
+                id: format!("repeat:{}", b.segment_id),
+                kind: DoubtKind::Repeat,
+                question: "Esta fala acontece duas vezes no áudio original?".into(),
+                detail: format!(
+                    "O Dub encontrou \"{}\" duas vezes seguidas, mas às vezes ele repete uma fala sem querer. Ouça os dois trechos para confirmar.",
+                    short(&spoken(a), 60)
+                ),
+                context: None,
+                at: a.segment.start,
+                clips: vec![clip(a, "1ª"), clip(b, "2ª")],
+                choices: vec![
+                    Choice { id: "keep".into(), label: "Sim, manter as duas".into() },
+                    Choice { id: "drop_first".into(), label: format!("Não, apagar a 1ª ({})", clock(a.segment.start)) },
+                    Choice { id: "drop_second".into(), label: format!("Não, apagar a 2ª ({})", clock(b.segment.start)) },
+                ],
+                guess: "keep".into(),
+            },
+        ));
     }
 
-    // Na ordem do vídeo; no mesmo instante, a repetição vem antes: tirar uma
-    // fala repetida desfaz a pergunta sobre de quem ela era.
-    let rank = |k: DoubtKind| match k {
-        DoubtKind::Repeat => 0,
-        DoubtKind::Speaker => 1,
-        DoubtKind::Gender => 2,
-    };
-    out.sort_by(|a, b| a.at.total_cmp(&b.at).then(rank(a.kind).cmp(&rank(b.kind))));
-    out
+    out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.at.total_cmp(&b.1.at)));
+    out.into_iter().map(|(_, d)| d).collect()
 }
 
 /// Grava a resposta de uma pergunta no projeto. Devolve `true` quando ela
@@ -317,8 +381,14 @@ pub fn answer(p: &mut Project, doubt: &str, choice: &str, voices: &[(String, Gen
                 let id = p.characters[i].character_id.clone();
                 p.characters[i].gender = Some(gender);
                 p.characters[i].tuning = None;
+                // A tradução foi concordada com o gênero antigo ("obrigada"):
+                // refaz a concordância para o novo.
+                let lang = p.meta.request.target_lang.clone();
                 for l in p.lines.iter_mut().filter(|l| l.character_id.as_deref() == Some(id.as_str())) {
                     l.segment.gender = Some(gender);
+                    if let Some(text) = l.segment.target_text.as_deref() {
+                        l.segment.target_text = Some(dub_core::agreement::first_person(text, Some(gender), &lang));
+                    }
                     l.pending_audio = true;
                 }
                 // Uma voz do outro gênero que ninguém mais usa; se todas têm
@@ -337,16 +407,22 @@ pub fn answer(p: &mut Project, doubt: &str, choice: &str, voices: &[(String, Gen
                     p.lines[first].repeat_ok = true;
                     p.lines[second].repeat_ok = true;
                 }
-                "drop_first" => {
-                    p.lines[second].repeat_ok = true;
-                    p.lines.remove(first);
-                }
                 _ => {
-                    p.lines[first].repeat_ok = true;
-                    p.lines.remove(second);
+                    let (gone, kept) = if choice == "drop_first" { (first, second) } else { (second, first) };
+                    p.lines[kept].repeat_ok = true;
+                    let removed = p.lines.remove(gone);
+                    // Nenhuma fala restante mudou, mas o vídeo exportado ainda
+                    // tem a fala tirada: o projeto fica marcado até redublar.
+                    p.meta.pending_changes = true;
+                    // Só o personagem da fala tirada sai, e só se ficou sem
+                    // nenhuma: um personagem criado à mão e ainda vazio fica.
+                    if let Some(old) = removed.character_id {
+                        if p.lines_of(&old).count() == 0 {
+                            p.characters.retain(|c| c.character_id != old);
+                        }
+                    }
                 }
             }
-            p.characters.retain(|c| p.lines.iter().any(|l| l.character_id.as_deref() == Some(c.character_id.as_str())));
         }
         _ => bail!("tipo de pergunta desconhecido: {kind}"),
     }
@@ -406,6 +482,10 @@ mod tests {
         assert_eq!((d[0].id.as_str(), d[0].kind, d[0].guess.as_str()), ("speaker:SEG_0003", DoubtKind::Speaker, "char:CHAR_001"));
         let ids: Vec<&str> = d[0].choices.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["char:CHAR_001", "char:CHAR_002", "new"]);
+        // O personagem aparece com a voz e uma fala dele, e a pergunta traz a
+        // fala anterior como contexto.
+        assert_eq!(d[0].choices[0].label, "Fala de Personagem 1 (voz masculina · \"pt: one.\")");
+        assert_eq!(d[0].context.as_deref(), Some("Logo antes (0:04 · Personagem 2): \"pt: two.\""));
         // Dá para ouvir a fala e uma amostra de cada personagem.
         assert_eq!(d[0].clips.len(), 3);
         assert_eq!((d[0].clips[1].start, d[0].clips[2].start), (0.0, 4.0));
@@ -431,7 +511,7 @@ mod tests {
         let d = doubts(&p);
         let ids: Vec<&str> = d[0].choices.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["char:CHAR_001", "char:CHAR_002"], "sem 'personagem novo': ela já é um");
-        assert!(d[0].choices[1].label.contains("outra pessoa"));
+        assert!(d[0].choices[1].label.contains("voz separada"));
         assert!(answer(&mut p, &d[0].id, "char:CHAR_001", &[]).unwrap());
         assert_eq!(p.characters.len(), 1);
         assert_eq!(p.lines[1].character_id.as_deref(), Some("CHAR_001"));
@@ -448,6 +528,11 @@ mod tests {
         ]);
         let d = doubts(&p);
         assert_eq!(d.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["speaker:SEG_0003", "speaker:SEG_0005"]);
+        // Com mais de 12 s entre as duas, não é a mesma frase: são duas perguntas.
+        let mut far = p.clone_for_test();
+        far.lines[3].segment.start = 50.0;
+        far.lines[3].segment.end = 51.0;
+        assert_eq!(doubts(&far).len(), 3);
         assert_eq!((d[0].clips[0].start, d[0].clips[0].end), (30.0, 42.0));
         assert!(d[0].clips[0].text.contains("pretty freaky"));
         assert!(answer(&mut p, "speaker:SEG_0003", "char:CHAR_002", &[]).unwrap());
@@ -475,6 +560,19 @@ mod tests {
     }
 
     #[test]
+    fn trocar_o_genero_refaz_a_concordancia_da_traducao() {
+        let mut segs = vec![seg(0, 0.0, 3.0, "one", "a", Confirmed), seg(1, 4.0, 6.0, "Thank you, I'm tired.", "b", Confirmed)];
+        segs[0].voice_gender = Some(-0.3);
+        segs[1].voice_gender = Some(-0.02);
+        segs[1].target_text = Some("Obrigado, estou cansado.".into());
+        let mut p = project(&segs);
+        p.meta.request.target_lang = "pt-BR".into();
+        assert!(answer(&mut p, "gender:CHAR_002", "female", &[]).unwrap());
+        assert_eq!(p.lines[1].segment.target_text.as_deref(), Some("Obrigada, estou cansada."));
+        assert_eq!(p.lines[0].segment.target_text.as_deref(), Some("pt: one"), "só as falas do personagem mudam");
+    }
+
+    #[test]
     fn fala_repetida_vira_pergunta_e_pode_sair() {
         let lines = [
             seg(0, 0.0, 3.0, "Oh, God!", "a", Confirmed),
@@ -489,8 +587,15 @@ mod tests {
         let mut kept = p.clone_for_test();
         assert!(!answer(&mut kept, "repeat:SEG_0003", "keep", &[]).unwrap());
         assert!(doubts(&kept).is_empty() && kept.lines.len() == 4);
+        // Um personagem criado à mão e ainda sem falas não some junto.
+        p.add_character("Claptrap", None, &[]).unwrap();
+        assert!(!p.meta.pending_changes);
         assert!(answer(&mut p, "repeat:SEG_0003", "drop_first", &[]).unwrap());
         assert_eq!(p.lines.iter().map(|l| l.segment_id.as_str()).collect::<Vec<_>>(), ["SEG_0001", "SEG_0003", "SEG_0004"]);
         assert!(doubts(&p).is_empty());
+        assert!(p.meta.pending_changes, "o vídeo exportado ainda tem a fala tirada");
+        assert!(p.characters.iter().any(|c| c.name == "Claptrap"));
+        // O número das outras falas não muda: a 4 continua sendo a 4.
+        assert_eq!(p.find_line("4").unwrap(), 2);
     }
 }

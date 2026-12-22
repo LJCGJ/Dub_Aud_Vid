@@ -73,10 +73,10 @@
         <label class="field">
           <span>Quando o Dub não tiver certeza</span>
           <select id="decisions">
-            <option value="auto">Automático — o Dub decide sozinho e entrega o vídeo</option>
-            <option value="manual">Manual — o Dub dubla e depois pergunta o que ficou em dúvida</option>
+            <option value="auto">Decidir sozinho (padrão) — entrega o vídeo pronto sem perguntar</option>
+            <option value="manual">Me perguntar no final — dubla tudo e separa só as dúvidas para você ouvir</option>
           </select>
-          <small class="muted">No Manual você ouve cada trecho antes de responder, e só as falas que mudarem são refeitas.</small>
+          <small class="muted">Nos dois modos o vídeo é dublado inteiro, sem pausar. Se você corrigir alguma dúvida no final, só aquelas falas são refeitas.</small>
         </label>
 
         <label class="field">
@@ -134,6 +134,10 @@
           <button id="reveal-video" class="btn">Mostrar na pasta</button>
           <button id="open-srt" class="btn">Abrir legenda</button>
           <button id="new-job" class="btn ghost">Nova dublagem</button>
+        </div>
+        <div id="result-doubts" class="callout warn hidden">
+          <span id="result-doubts-text"></span>
+          <button id="result-doubts-open" class="btn primary">Revisar dúvidas</button>
         </div>
         <p id="result-warn" class="callout warn hidden"></p>
       </div>

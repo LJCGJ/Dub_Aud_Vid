@@ -336,6 +336,10 @@ pub struct ProjectView {
     characters: Vec<dub_runtime::CharacterSummary>,
     lines: Vec<LineView>,
     voices: Vec<VoiceView>,
+    /// Há edição que o vídeo exportado ainda não tem (inclui fala tirada).
+    pending: bool,
+    /// Quantas decisões o Dub tomou sem ter certeza e ninguém respondeu.
+    doubts: usize,
 }
 
 /// Uma edição no cadastro do projeto.
@@ -356,6 +360,8 @@ fn project_view(p: &dub_runtime::Project) -> ProjectView {
         title: p.meta.title.clone(),
         original: if p.video().is_file() { p.video() } else { p.audio_hq().filter(|f| f.is_file()).unwrap_or_else(|| p.audio()) },
         output: p.meta.output.clone(),
+        pending: p.has_pending(),
+        doubts: dub_runtime::doubts::doubts(p).len(),
         characters: p.summaries(),
         lines: p
             .lines

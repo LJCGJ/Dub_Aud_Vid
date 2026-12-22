@@ -511,11 +511,22 @@ impl Pipeline {
                 let moved = snap_to_voice(&mut segments, &voice);
                 info!(ajustados = moved, "início/fim das frases alinhados à voz original");
                 log_marks("voz (2ª)", &segments);
-                let silent = drop_silent_lines(&mut segments, &voice);
-                if silent > 0 {
-                    info!(removidas = silent, "falas sem voz do ator descartadas (texto inventado pelo reconhecimento)");
+                for gone in drop_silent_lines(&mut segments, &voice) {
+                    // Uma a uma, com o texto: se alguma fala de verdade sair
+                    // por engano, dá para ver qual foi.
+                    warn!(
+                        inicio = format!("{:.1}", gone.start),
+                        fim = format!("{:.1}", gone.end),
+                        texto = gone.source_text.trim(),
+                        "fala descartada: o ator não tem voz neste trecho (texto inventado pelo reconhecimento?)"
+                    );
                 }
             }
+        }
+        // Os descartes acima deixam buracos na numeração. O número da fala é
+        // o da legenda e o do projeto: tem de ser o mesmo nos dois.
+        for (i, s) in segments.iter_mut().enumerate() {
+            s.index = i;
         }
 
         // 3a'. Fala ou canto? ---------------------------------------------------
@@ -1008,11 +1019,16 @@ impl Pipeline {
             let windows: Vec<(f64, f64)> = segments.iter().filter(|s| !s.is_singing()).map(|s| (s.start, s.end)).collect();
             a.rms_in_windows(&windows) * self.config.voice_gain
         });
+        let as_actor = actor_rms.filter(|r| *r > 1e-4 && voice_rms > 1e-4).map(|r| r / voice_rms).unwrap_or(0.0);
+        if voice_rms > 1e-4 && bg_rms <= 1e-4 && as_actor > 1.0 {
+            // Cena sem fundo: não há "voz × música" para acertar, mas a
+            // dublagem ainda não pode ficar abaixo da voz do ator.
+            voice_track.scale(as_actor.min(8.0));
+        }
         if voice_rms > 1e-4 && bg_rms > 1e-4 {
             let before = db(voice_rms) - db(bg_rms);
             let target = self.config.voice_over_music_db;
             let over_music = 10f32.powf((target - before) / 20.0);
-            let as_actor = actor_rms.filter(|r| *r > 1e-4).map(|r| r / voice_rms).unwrap_or(0.0);
             let g = over_music.max(as_actor).clamp(0.25, 8.0);
             voice_track.scale(g);
             let after = before + db(g);
@@ -1142,17 +1158,28 @@ pub fn actor_level_gains(levels: &[(f64, f64, f32, f32)]) -> Vec<(f64, f64, f32)
 }
 
 /// Aplica um ganho por janela, com rampas de 20 ms nas bordas.
+///
+/// Onde duas falas se sobrepõem (a dublagem de uma invade o começo da
+/// seguinte) a trilha já está somada e não dá para separar as duas: vale o
+/// ganho da que começa depois. Multiplicar os dois dava até +18 dB ali.
 fn apply_window_gains(track: &mut AudioBuffer, gains: &[(f64, f64, f32)]) {
     let sr = track.sample_rate as f64;
     let ramp = (0.02 * sr) as usize;
-    for (start, end, gain) in gains {
-        let (a, b) = (((start * sr) as usize).min(track.samples.len()), ((end * sr) as usize).min(track.samples.len()));
-        let len = b - a;
-        for (k, v) in track.samples[a..b].iter_mut().enumerate() {
+    let mut curve = vec![1.0f32; track.samples.len()];
+    let mut ordered: Vec<&(f64, f64, f32)> = gains.iter().collect();
+    ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (start, end, gain) in ordered {
+        let (a, b) = (((start * sr) as usize).min(curve.len()), ((end * sr) as usize).min(curve.len()));
+        let len = b.saturating_sub(a);
+        for (k, c) in curve[a..a + len].iter_mut().enumerate() {
             let edge = k.min(len - 1 - k);
             let w = if ramp > 0 && edge < ramp { edge as f32 / ramp as f32 } else { 1.0 };
-            *v *= 1.0 + (gain - 1.0) * w;
+            // A rampa parte do ganho que já estava ali, não de 1,0.
+            *c += (gain - *c) * w;
         }
+    }
+    for (v, c) in track.samples.iter_mut().zip(curve) {
+        *v *= c;
     }
 }
 
@@ -1246,11 +1273,11 @@ fn log_marks(step: &str, segments: &[Segment]) {
 /// nunca sai por aqui: no Borderlands um "you did?" de 0,46 s, dito baixo,
 /// caía na regra, e perder uma fala de verdade é pior que manter uma
 /// inventada. Precisa de três falas para ter referência e nunca tira todas.
-pub fn drop_silent_lines(segments: &mut Vec<Segment>, voice: &AudioBuffer) -> usize {
+pub fn drop_silent_lines(segments: &mut Vec<Segment>, voice: &AudioBuffer) -> Vec<Segment> {
     let frame = 0.02;
     let n = (frame * voice.sample_rate as f64) as usize;
     if segments.len() < 3 || n == 0 {
-        return 0;
+        return Vec::new();
     }
     let frames_of = |s: &Segment| -> Vec<f32> { slice(voice, s.start, s.end).samples.chunks(n).map(rms_of).collect() };
     let all: Vec<Vec<f32>> = segments.iter().map(frames_of).collect();
@@ -1259,9 +1286,9 @@ pub fn drop_silent_lines(segments: &mut Vec<Segment>, voice: &AudioBuffer) -> us
         v.sort_by(f32::total_cmp);
         v.get(v.len() * 3 / 4).copied().unwrap_or(0.0)
     };
-    let Some(reference) = median(all.iter().map(level).collect()) else { return 0 };
+    let Some(reference) = median(all.iter().map(level).collect()) else { return Vec::new() };
     if reference < 1e-4 {
-        return 0;
+        return Vec::new();
     }
     let thr = reference * 0.178;
     let silent: Vec<bool> = segments
@@ -1275,11 +1302,11 @@ pub fn drop_silent_lines(segments: &mut Vec<Segment>, voice: &AudioBuffer) -> us
         .collect();
     let gone = silent.iter().filter(|x| **x).count();
     if gone == 0 || gone == segments.len() {
-        return 0;
+        return Vec::new();
     }
-    let mut keep = silent.iter().map(|x| !x);
-    segments.retain(|_| keep.next().unwrap_or(true));
-    gone
+    let (dropped, kept): (Vec<_>, Vec<_>) = std::mem::take(segments).into_iter().zip(silent).partition(|(_, s)| *s);
+    *segments = kept.into_iter().map(|(s, _)| s).collect();
+    dropped.into_iter().map(|(s, _)| s).collect()
 }
 
 fn is_ghost(s: &Segment) -> bool {
@@ -1827,8 +1854,10 @@ pub fn to_srt_source(segments: &[Segment]) -> String {
 
 fn srt_with<'a>(segments: &'a [Segment], text: impl Fn(&'a Segment) -> &'a str) -> String {
     let mut out = String::new();
-    for (i, s) in segments.iter().enumerate() {
-        out.push_str(&format!("{}\n{} --> {}\n{}\n\n", i + 1, srt_time(s.start), srt_time(s.end), text(s)));
+    // O número é o da fala no projeto (`dub project assign 6 …`), que não
+    // muda quando outra fala é tirada.
+    for s in segments {
+        out.push_str(&format!("{}\n{} --> {}\n{}\n\n", s.index + 1, srt_time(s.start), srt_time(s.end), text(s)));
     }
     out
 }
@@ -1975,7 +2004,9 @@ mod tests {
             ]
         };
         let mut s = lines();
-        assert_eq!(drop_silent_lines(&mut s, &voice), 1);
+        let gone = drop_silent_lines(&mut s, &voice);
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone[0].source_text, "Thank you.");
         assert!(s.iter().all(|x| x.source_text != "Thank you."));
         // Fala baixa (10 dB abaixo das outras) continua: é sussurro, não silêncio.
         let mut quiet = voice.clone();
@@ -1984,14 +2015,14 @@ mod tests {
         }
         let mut s = lines();
         s.remove(2);
-        assert_eq!(drop_silent_lines(&mut s, &quiet), 0);
+        assert!(drop_silent_lines(&mut s, &quiet).is_empty());
         // Fala curta quase sem voz fica: pode ser alguém falando baixo.
         let mut s = lines();
         s[2] = Segment::new(2, 10.0, 10.5, "you did?");
-        assert_eq!(drop_silent_lines(&mut s, &voice), 0);
+        assert!(drop_silent_lines(&mut s, &voice).is_empty());
         // Sem voz em lugar nenhum não há referência: nada sai.
         let mut s = lines();
-        assert_eq!(drop_silent_lines(&mut s, &AudioBuffer::new(sr, vec![0.0; sr as usize * 45])), 0);
+        assert!(drop_silent_lines(&mut s, &AudioBuffer::new(sr, vec![0.0; sr as usize * 45])).is_empty());
     }
 
     #[test]
@@ -2016,6 +2047,17 @@ mod tests {
         apply_window_gains(&mut track, &[(1.0, 2.0, 2.0)]);
         assert_eq!((track.samples[999], track.samples[2000]), (1.0, 1.0));
         assert!((track.samples[1500] - 2.0).abs() < 1e-6 && track.samples[1001] < 1.2);
+        // Duas falas sobrepostas, as duas a +9 dB: o trecho em comum fica em
+        // +9 dB, não em +18.
+        let mut track = AudioBuffer::new(1000, vec![1.0; 4000]);
+        apply_window_gains(&mut track, &[(1.0, 2.5, 2.82), (2.0, 3.5, 2.82)]);
+        let peak = track.samples.iter().fold(0.0f32, |m, v| m.max(*v));
+        assert!((peak - 2.82).abs() < 1e-4, "{peak}");
+        assert!((track.samples[2250] - 2.82).abs() < 1e-4);
+        // Sobreposta com ganhos diferentes: vale o da fala que começa depois.
+        let mut track = AudioBuffer::new(1000, vec![1.0; 4000]);
+        apply_window_gains(&mut track, &[(2.0, 3.5, 0.5), (1.0, 2.5, 2.0)]);
+        assert!((track.samples[1500] - 2.0).abs() < 1e-6 && (track.samples[2250] - 0.5).abs() < 1e-6);
     }
 
     #[test]

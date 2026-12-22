@@ -322,7 +322,7 @@ jobs:
           set -e
           cd app && tauri bundle --target ${{ matrix.target }} && cd ..
           mkdir -p dist
-          find target/${{ matrix.target }}/release/bundle -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" \) -exec cp {} dist/ \;
+          find target/${{ matrix.target }}/release/bundle -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.deb" -o -name "Dub_*.AppImage" \) -exec cp {} dist/ \;
           ls -la dist
 
       - name: Empacotar instalador para assinatura

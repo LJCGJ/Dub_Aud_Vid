@@ -272,6 +272,7 @@ pub fn run_video_job(req: &JobRequest, cancel: Arc<AtomicBool>, mut on_event: im
         output: Some(out_path.clone()),
         transcript_source: transcript_source.clone(),
         unrecognized: output.unrecognized.clone(),
+        pending_changes: false,
     };
     let saved = save_project(&work_dir, meta, &output, built_synth_info(&voice_of), |s| voice_of.voice_for(s), &mut on_event);
     match &saved {
@@ -540,6 +541,7 @@ pub fn redub_with_change(
     project.record_audio(&output.project_segments);
     project.record_placement(&output.dub_ends);
     project.meta.output = Some(final_path.clone());
+    project.meta.pending_changes = false;
     publish_voice_track(&project.dir, &output)?;
     project.save()?;
 
@@ -613,6 +615,7 @@ mod tests {
             output: Some(work.join("saida.mp4")),
             transcript_source: "áudio".into(),
             unrecognized: Vec::new(),
+            pending_changes: false,
         };
         let mut segment = Segment::new(0, 0.0, 1.0, "source");
         segment.speaker = Some(dub_core::Speaker("falante-1".into()));

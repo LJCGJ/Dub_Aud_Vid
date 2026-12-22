@@ -66,6 +66,10 @@ pub struct ProjectMeta {
     /// transcrição: fala possivelmente perdida, para conferir.
     #[serde(default)]
     pub unrecognized: Vec<(f64, f64)>,
+    /// O projeto mudou de um jeito que nenhuma fala registra (uma fala foi
+    /// tirada): o vídeo exportado está desatualizado até a próxima redublagem.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending_changes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -377,6 +381,11 @@ impl Project {
         }
         if self.lines[l].character_id.as_ref() != Some(&self.characters[c].character_id) {
             self.lines[l].pending_audio = true;
+            // O ajuste de voz olha o gênero da fala: ela passa a ter o do
+            // personagem que a recebeu, não o de quem a identificação achou.
+            if let Some(g) = self.characters[c].gender {
+                self.lines[l].segment.gender = Some(g);
+            }
         }
         self.lines[l].character_id = Some(self.characters[c].character_id.clone());
         self.lines[l].reviewed = true;
@@ -502,6 +511,11 @@ impl Project {
         }
     }
 
+    /// Há edição que o vídeo exportado ainda não tem.
+    pub fn has_pending(&self) -> bool {
+        self.meta.pending_changes || self.lines.iter().any(|l| l.pending_audio)
+    }
+
     /// Guarda a assinatura de áudio de cada fala depois de uma redublagem.
     pub fn record_audio(&mut self, synthesized: &[Segment]) {
         for s in synthesized {
@@ -561,6 +575,7 @@ mod tests {
             output: None,
             transcript_source: "áudio".into(),
             unrecognized: Vec::new(),
+            pending_changes: false,
         }
     }
 

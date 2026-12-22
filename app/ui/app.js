@@ -440,15 +440,18 @@ async function askDoubts(dir, fromButton) {
     return;
   }
   if (!view.doubts.length) {
-    if (fromButton) { st.textContent = "O Dub não ficou em dúvida em nenhuma decisão deste vídeo."; st.classList.remove("hidden"); }
+    if (fromButton) { st.textContent = "Nenhuma dúvida pendente neste vídeo."; st.classList.remove("hidden"); }
     return;
   }
+  $("#result-doubts").classList.add("hidden");
   doubtsDialog($("#doubts-overlay"), {
     doubts: view.doubts,
     answer: (doubt, choice) => invoke("project_answer", { dir, doubt, choice }),
     clip: async (c) => {
       const start = Math.max(0, c.start - 0.05);
-      const bytes = await invoke("comparison_pcm", { path: view.audio, track: 0, start, duration: c.end + 0.05 - start });
+      // O núcleo entrega até 60 s por pedido; uma frase mais longa toca o começo.
+      const duration = Math.min(60, c.end + 0.05 - start);
+      const bytes = await invoke("comparison_pcm", { path: view.audio, track: 0, start, duration });
       return Float32Array.from(new Int16Array(bytes), (x) => x / 32768);
     },
     done: async ({ answered, changed }) => {
@@ -466,11 +469,33 @@ async function askDoubts(dir, fromButton) {
 
 $("#project-ask").addEventListener("click", () => project && askDoubts(project.dir, true));
 
+// O aviso no resultado: quantas dúvidas ficaram, ou que não ficou nenhuma
+// (sem ele, o silêncio parece que o modo não funcionou).
+function showDoubtsNotice(dir) {
+  const n = project ? project.doubts : 0;
+  const box = $("#result-doubts"), button = $("#result-doubts-open");
+  box.classList.remove("hidden");
+  box.classList.toggle("warn", n > 0);
+  button.classList.toggle("hidden", n === 0);
+  if (n > 0) {
+    $("#result-doubts-text").textContent =
+      n === 1 ? "O vídeo está pronto, mas o Dub ficou em dúvida em 1 trecho. Quer ouvir e corrigir?" : `O vídeo está pronto, mas o Dub ficou em dúvida em ${n} trechos. Quer ouvir e corrigir?`;
+    button.textContent = n === 1 ? "Revisar 1 dúvida" : `Revisar ${n} dúvidas`;
+    button.onclick = () => askDoubts(dir, false);
+  } else {
+    $("#result-doubts-text").textContent = "Nenhuma dúvida neste vídeo: o Dub teve certeza em todas as decisões.";
+  }
+}
+
 function showResult(r) {
   stopJobTimer();
   lastResult = r;
+  // No modo "Me perguntar no final" o resultado avisa das dúvidas com um
+  // botão. A caixa não abre sozinha: quem deixou o computador dublando volta
+  // e encontra o vídeo pronto, não uma janela por cima dele.
   const askNow = settings.decisions === "manual" && !answersRedub;
   answersRedub = false;
+  $("#result-doubts").classList.add("hidden");
   const now = performance.now();
   STAGE_ORDER.forEach((stage) => {
     finishStage(stage, now);
@@ -507,7 +532,7 @@ function showResult(r) {
   if (doubtful > 0) {
     notes.push(`${doubtful} fala(s) ficaram sem certeza do personagem: confira em "Personagens e falas".`);
   }
-  loadProject(r.work_dir, false).then(() => askNow && askDoubts(r.work_dir, false));
+  loadProject(r.work_dir, false).then(() => askNow && showDoubtsNotice(r.work_dir));
   if (notes.length) {
     warn.textContent = notes.join(" ");
     warn.classList.remove("hidden");
@@ -531,7 +556,11 @@ async function loadProject(dir, standalone) {
     if (standalone) showError(String(e));
     return;
   }
-  projectDirty = project.lines.some(l => l.pending_audio);
+  projectDirty = project.pending || project.lines.some(l => l.pending_audio);
+  // O botão diz quantas dúvidas há; sem nenhuma, fica apagado.
+  const ask = $("#project-ask");
+  ask.disabled = !project.doubts;
+  ask.textContent = project.doubts ? `Responder dúvidas (${project.doubts})` : "Sem dúvidas pendentes";
   $("#project-close").classList.toggle("hidden", !standalone);
   renderProject();
   $("#project-card").classList.remove("hidden");

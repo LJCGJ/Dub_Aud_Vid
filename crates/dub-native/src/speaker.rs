@@ -354,23 +354,30 @@ pub fn decide(
     // Vozes novas. Só entram onde não há como ser "o mesmo personagem
     // mudando de voz no meio da fala": longe das outras falas dele e fora
     // de uma frase em andamento.
-    let glued = |i: usize, d: &[SpeakerDecision]| {
-        (0..n).any(|j| {
-            j != i
-                && d[j].speaker == d[i].speaker
-                && (context[i].start - context[j].end).max(context[j].start - context[i].end) < GLUED_SECS
-        })
-    };
-    let fresh: Vec<usize> = (0..n)
-        .filter(|&i| {
+    //
+    // Primeiro quem tem a voz diferente; depois sai quem está colada numa
+    // fala que é mesmo do personagem. Duas falas seguidas de uma pessoa nova
+    // ficam provisoriamente com o mesmo personagem antigo: se uma contasse
+    // como "fala dele" para a outra, as duas se seguravam e nenhuma virava
+    // personagem.
+    let different: Vec<bool> = (0..n)
+        .map(|i| {
             decisions[i].status == SpeakerStatus::Unknown
                 && durations[i] >= NEW_VOICE_MIN_SECS
                 && decisions[i].similarity < if durations[i] >= MIN_SECS { NEW_VOICE } else { NEW_VOICE_SHORT }
                 && context[i].continues.is_none()
                 && !(cast[decisions[i].speaker].len() == 1 && cast[decisions[i].speaker][0] == i)
-                && !glued(i, &decisions)
         })
         .collect();
+    let glued = |i: usize| {
+        (0..n).any(|j| {
+            j != i
+                && !different[j]
+                && decisions[j].speaker == decisions[i].speaker
+                && (context[i].start - context[j].end).max(context[j].start - context[i].end) < GLUED_SECS
+        })
+    };
+    let fresh: Vec<usize> = (0..n).filter(|&i| different[i] && !glued(i)).collect();
     let mut total = cast.len();
     if !fresh.is_empty() {
         let fresh_embs: Vec<Vec<f32>> = fresh.iter().map(|i| embeddings[*i].clone()).collect();
@@ -611,6 +618,30 @@ mod tests {
         let (n, d) = decide(&[a[0].clone(), c, a[1].clone(), c2], &[3.0, 1.5, 3.0, 1.5], &[true; 4], &apart(4));
         assert_eq!(n, 2);
         assert!(d.iter().all(|x| x.status == SpeakerStatus::Confirmed));
+    }
+
+    #[test]
+    fn duas_falas_seguidas_de_uma_pessoa_nova_nao_se_seguram() {
+        let a = [unit(&[1.0, 0.05, 0.0]), unit(&[1.0, -0.05, 0.0])];
+        // Duas falas de uma voz nova, parecidas entre si mas abaixo do
+        // limite de "mesma pessoa" do agrupamento, 0,5 s uma da outra e
+        // longe das falas de A.
+        let c1 = unit(&[0.1, 0.0, 1.0]);
+        let c2 = unit(&[0.0, 0.95, 0.31]);
+        let embs = [a[0].clone(), a[1].clone(), c1, c2];
+        let ctx = [
+            LineContext { start: 0.0, end: 3.0, continues: None },
+            LineContext { start: 4.0, end: 7.0, continues: None },
+            LineContext { start: 60.0, end: 61.2, continues: None },
+            LineContext { start: 61.7, end: 62.9, continues: None },
+        ];
+        let (n, d) = decide(&embs, &[3.0, 3.0, 1.2, 1.2], &[true, true, false, false], &ctx);
+        assert!(n >= 2, "as duas ficaram presas ao personagem antigo: {d:?}");
+        assert!(d[2].speaker != 0 && d[3].speaker != 0, "{d:?}");
+        // Colada numa fala que é mesmo de A, continua com A.
+        let near = [ctx[0], ctx[1], LineContext { start: 7.5, end: 8.7, continues: None }, ctx[3]];
+        let (_, d) = decide(&embs, &[3.0, 3.0, 1.2, 1.2], &[true, true, false, false], &near);
+        assert_eq!(d[2].speaker, 0);
     }
 
     #[test]

@@ -38,6 +38,7 @@ function doubtsDialog(overlay, { doubts, answer, clip, done }) {
     return e;
   };
   let queue = doubts.map((d) => d.id);
+  const seen = new Set(queue);
   let current = doubts;
   let answered = 0, changed = 0, busy = false;
   let context = null, source = null, playingButton = null;
@@ -107,6 +108,7 @@ function doubtsDialog(overlay, { doubts, answer, clip, done }) {
     const status = el("p", "doubt-status");
     status.setAttribute("aria-live", "polite");
     box.append(head, title, el("p", "muted", d.detail));
+    if (d.context) box.append(el("p", "doubt-context", d.context));
 
     const clips = el("div", "doubt-clips");
     for (const c of d.clips) {
@@ -122,11 +124,9 @@ function doubtsDialog(overlay, { doubts, answer, clip, done }) {
     box.append(clips, status);
 
     const choices = el("div", "doubt-choices");
-    let guessLabel = "";
     for (const c of d.choices) {
       const guess = c.id === d.guess;
-      if (guess) guessLabel = c.label;
-      const button = el("button", "btn", c.label);
+      const button = el("button", guess ? "btn guess" : "btn", guess ? c.label + "  (escolha atual)" : c.label);
       button.onclick = async () => {
         if (busy) return;
         busy = true;
@@ -137,6 +137,13 @@ function doubtsDialog(overlay, { doubts, answer, clip, done }) {
           if (result.changed) changed += 1;
           current = result.doubts;
           queue = queue.filter((id) => id !== d.id);
+          // Uma resposta também pode criar uma pergunta nova: entra no fim.
+          for (const fresh of current) {
+            if (!seen.has(fresh.id)) {
+              seen.add(fresh.id);
+              queue.push(fresh.id);
+            }
+          }
           busy = false;
           render();
         } catch (e) {
@@ -152,7 +159,7 @@ function doubtsDialog(overlay, { doubts, answer, clip, done }) {
     const foot = el("div", "doubt-foot");
     const rest = el("button", "btn ghost small", "Deixar o Dub decidir o resto");
     rest.onclick = () => !busy && close(true);
-    foot.append(el("span", "muted", "O Dub escolheu: " + guessLabel), rest);
+    foot.append(el("span", "muted", "Fechar mantém as escolhas do Dub."), rest);
     box.append(foot);
 
     overlay.append(box);

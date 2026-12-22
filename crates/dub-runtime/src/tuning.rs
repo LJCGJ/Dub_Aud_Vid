@@ -62,7 +62,7 @@ pub fn preview(dir: &Path, character: &str, reset: bool) -> Result<Preview> {
         ensure!(c.tuning.is_some(), "Este personagem já usa o ajuste automático.");
         return Ok(result);
     }
-    ensure!(!p.lines.iter().any(|l| l.pending_audio), "Reduble as edições pendentes antes de medir.");
+    ensure!(!p.has_pending(), "Reduble as edições pendentes antes de medir.");
     let ff = dub_media::Ffmpeg::locate()?;
     let source = if p.meta.voice_path.is_absolute() { p.meta.voice_path.clone() } else { dir.join(&p.meta.voice_path) };
     let mut targets = Vec::new();

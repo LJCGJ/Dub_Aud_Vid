@@ -17,7 +17,7 @@ use ort::value::Tensor;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use tracing::{info, warn};
+use tracing::info;
 
 pub const SAMPLE_RATE: u32 = 24_000;
 const STYLE_DIM: usize = 256;
@@ -129,7 +129,10 @@ impl KokoroSynthesizer {
         tokens.push(0);
         tokens.extend_from_slice(&ids[..n]);
         tokens.push(0);
-        let style_row = style[n * STYLE_DIM..(n + 1) * STYLE_DIM].to_vec();
+        // O estilo tem uma linha por quantidade de símbolos, de 0 a 509: uma
+        // fala com 510 símbolos usa a última, em vez de ler fora da tabela.
+        let row = n.min(MAX_TOKENS - 1);
+        let style_row = style[row * STYLE_DIM..(row + 1) * STYLE_DIM].to_vec();
         self.engine.run(|session| {
             let tokens_t = Tensor::from_array(([1usize, tokens.len()], tokens.clone())).map_err(ort_err)?;
             let style_t = Tensor::from_array(([1usize, STYLE_DIM], style_row.clone())).map_err(ort_err)?;
@@ -206,6 +209,9 @@ fn parse_npy_f32(bytes: &[u8], expected: usize) -> Result<Vec<f32>> {
     } else {
         (u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize, 12)
     };
+    if bytes.len() < start + header_len {
+        return Err(bad("arquivo cortado"));
+    }
     let header = std::str::from_utf8(&bytes[start..start + header_len]).map_err(|_| bad("cabeçalho"))?;
     if !header.contains("'<f4'") && !header.contains("\"<f4\"") {
         return Err(bad("esperado float32 little-endian"));
@@ -215,8 +221,10 @@ fn parse_npy_f32(bytes: &[u8], expected: usize) -> Result<Vec<f32>> {
     }
     let data = &bytes[start + header_len..];
     let n = data.len() / 4;
+    // Tamanho errado dava timbre errado em silêncio (ou leitura fora da
+    // tabela na síntese): melhor parar aqui com um erro claro.
     if n != expected {
-        warn!(n, expected, "vozes Kokoro com tamanho inesperado");
+        return Err(bad(&format!("{n} valores, esperados {expected}")));
     }
     Ok(data.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect())
 }
