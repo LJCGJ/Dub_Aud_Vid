@@ -318,3 +318,32 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   `translate` (lista fixa em `dub-cli/src/main.rs`); faltam `separate`,
   `kokoro` e `speaker`, que estavam instalados e não apareceram. Listar todos
   os tipos do catálogo, e conferir se o aplicativo tem a mesma falha.
+- 22/12 (plano da 0.7.0, desenhado com o Leonardo; NADA implementado ainda):
+  a correção do `dub doctor` acima passa a ser o primeiro item da 0.7.0.
+  Motivo da versão: o Dub não apaga nada depois de dublar (cerca de 50 MB por
+  minuto de vídeo em `dub_work/<título>`, mais o vídeo baixado) e não mede o
+  disco. Itens, sempre na CLI e no aplicativo com o mesmo núcleo:
+  (1) `dub doctor` lista todos os tipos de modelo. (2) Tela "Armazenamento":
+  projetos do maior para o menor, total, espaço livre do disco, seta que abre
+  os quatro grupos de cada projeto (vídeo dublado / necessário para ajustar /
+  áudios que podem ser refeitos / vídeo original baixado). (3) Janela
+  "Liberar espaço" só com opções que apagam: manter só o necessário para
+  ajustar (recomendado), ficar só com o vídeo dublado, apagar tudo inclusive
+  o vídeo dublado (só num projeto por vez, com confirmação a mais e Lixeira).
+  "Liberar em todos": lista com caixas, sem a opção de apagar os vídeos
+  dublados; pula projeto em uso e deixa desmarcado o que tem dúvidas
+  pendentes. Opções prontas, não caixas por tipo de arquivo. (4) Configuração
+  "Ao terminar cada vídeo": não apagar nada (padrão) / só o necessário / só o
+  vídeo; no modo Manual a limpeza roda depois das dúvidas. (5) CLI: `dub` sem
+  argumentos abre um menu inicial; lista única com → para detalhes e Enter
+  para liberar; rodapé com as teclas; oferta de limpeza ao terminar; para
+  scripts `dub project list [--details|--json]` e
+  `dub project clean [PROJETO|--all] --keep adjust|video|none [--yes]`,
+  `dub video --cleanup`. (6) Antes de baixar/dublar: pedir o tamanho ao
+  yt-dlp, estimar o trabalho e comparar com o livre; se nem o vídeo cabe, sem
+  "continuar mesmo assim"; saídas: liberar espaço, salvar em outra pasta,
+  cancelar. (7) Disco cheio no meio: mensagem em português, apagar o download
+  incompleto, retomar de onde parou. A MEDIR ANTES DE IMPLEMENTAR: quais
+  arquivos a redublagem e as dúvidas realmente usam (a divisão dos grupos é
+  estimativa); se a retomada depois de falha funciona; registro de onde está
+  cada projeto, porque `dub_work` nasce na pasta em que o comando rodou.
