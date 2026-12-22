@@ -168,6 +168,7 @@ arquivo seu e não um download do Dub, nunca é apagado.
 
 ## Documentação técnica
 
+- [Histórico de versões](CHANGELOG.md) — o que mudou em cada versão, da 0.1.0 até a atual.
 - [Modo Manual](docs/modo-manual.md) — `--decisions manual`: o Dub dubla e depois pergunta o que ficou em dúvida, deixando ouvir cada trecho.
 - [Como funciona por dentro](docs/como-funciona.md) — pipeline, arquitetura, crates, modelos, uso de hardware e detalhes técnicos (identificação de falantes, transcrição por blocos, gênero pelo tom, mixagem e cache do projeto).
 - [Desenvolvimento e compilação](docs/desenvolvimento.md) — como compilar do código-fonte, dependências de build, variáveis de ambiente, engines em Python, CI, releases e roadmap.

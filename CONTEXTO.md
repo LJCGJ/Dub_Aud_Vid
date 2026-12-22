@@ -465,3 +465,11 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   direto (a Lixeira entra na 0.7.0) e um projeto compactado volta ao tamanho
   cheio depois de redublado (a recompactação também é da 0.7.0). O trabalho
   da 0.7.0 em andamento ficou guardado fora desta versão.
+- 22/12 (documentação das versões): as 13 releases tinham só o texto de
+  instalação e o link de comparação, sem dizer o que mudou. Criado o
+  `CHANGELOG.md` ("Histórico de versões"), com uma seção por versão, da
+  0.1.0 à 0.6.2, escrito a partir dos commits de cada intervalo de tags; o
+  README aponta para ele. REGRA DAQUI EM DIANTE: toda versão entra no
+  CHANGELOG antes da tag. A FAZER: as notas de cada release no GitHub
+  repetirem a seção do CHANGELOG (a sessão do Claude não edita releases: ou
+  o workflow passa a fazer isso, ou o Leonardo roda um script).
