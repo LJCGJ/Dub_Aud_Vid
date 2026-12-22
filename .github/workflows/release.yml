@@ -184,7 +184,7 @@ jobs:
           set -e
           ASSET="${{ matrix.ort_asset }}"; ASSET="${ASSET//\$\{ORT_VERSION\}/$ORT_VERSION}"
           LIB="${{ matrix.ort_lib }}";     LIB="${LIB//\$\{ORT_VERSION\}/$ORT_VERSION}"
-          curl -sSL -o ort_pkg "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/${ASSET}"
+          curl -sSL --retry 5 --retry-all-errors --retry-delay 5 -o ort_pkg "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/${ASSET}"
           mkdir -p ort_extract
           case "$ASSET" in *.zip) unzip -q ort_pkg -d ort_extract ;; *.tgz) tar -xzf ort_pkg -C ort_extract ;; esac
           FOUND=$(find ort_extract -path "*/$LIB" | head -1)
@@ -213,10 +213,10 @@ jobs:
           # Substitui a onnxruntime.dll de CPU pela variante DirectML, que usa a GPU quando
           # houver e cai para CPU sozinha quando não houver. DirectML.dll vai junto (a do
           # System32 pode ser antiga).
-          curl -sSL -o ortdml.nupkg "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime.DirectML/${ORT_VERSION}"
+          curl -sSL --retry 5 --retry-all-errors --retry-delay 5 -o ortdml.nupkg "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime.DirectML/${ORT_VERSION}"
           unzip -q -o ortdml.nupkg -d ortdml
           cp ortdml/runtimes/win-x64/native/onnxruntime.dll resources/onnxruntime.dll
-          curl -sSL -o dml.nupkg "https://www.nuget.org/api/v2/package/Microsoft.AI.DirectML/1.15.4"
+          curl -sSL --retry 5 --retry-all-errors --retry-delay 5 -o dml.nupkg "https://www.nuget.org/api/v2/package/Microsoft.AI.DirectML/1.15.4"
           unzip -q -o dml.nupkg -d dml
           cp dml/bin/x64-win/DirectML.dll resources/DirectML.dll
           cp dml/LICENSE.txt resources/LICENSE-DirectML.txt
@@ -235,7 +235,7 @@ jobs:
           unzip -q ff.zip -d ff
           cp ff/*/bin/ffmpeg.exe ff/*/bin/ffprobe.exe resources/
           cp ff/*/LICENSE.txt resources/LICENSE-ffmpeg.txt || true
-          curl -sSL -o resources/yt-dlp.exe "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+          curl -sSL --retry 5 --retry-all-errors --retry-delay 5 -o resources/yt-dlp.exe "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
           ls -la resources
 
       # ---------- app de desktop (Tauri) ----------
