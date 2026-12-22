@@ -45,6 +45,7 @@ fn bass(mut a: AudioBuffer) -> f32 {
 }
 
 pub fn preview(dir: &Path, character: &str, reset: bool) -> Result<Preview> {
+    crate::storage::ready(dir)?;
     let p = Project::load(dir)?;
     let c = &p.characters[p.find_character(character)?];
     let lines: Vec<_> = p.lines.iter().filter(|l| l.character_id.as_ref() == Some(&c.character_id)).collect();

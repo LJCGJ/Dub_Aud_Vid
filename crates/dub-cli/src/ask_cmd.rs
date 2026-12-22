@@ -161,6 +161,7 @@ pub fn interactive(dir: &Path) -> Result<usize> {
         bail!("sem terminal interativo: use `dub project ask <pasta> --json` para ver as perguntas e `--answer id=resposta` para responder");
     }
     let _lock = dub_runtime::project::ProjectLock::acquire(dir)?;
+    dub_runtime::storage::ready(dir)?;
     let mut p = Project::load(dir)?;
     let mut pending: Vec<String> = doubts::doubts(&p).into_iter().map(|d| d.id).collect();
     if pending.is_empty() {

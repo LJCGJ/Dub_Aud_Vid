@@ -83,6 +83,7 @@ pub fn mismatches(original: &[f32], dubbed: &[f32], step: f64) -> Vec<(f64, f64,
 }
 
 pub fn wave(dir: &Path) -> Result<Wave> {
+    crate::storage::ready(dir)?;
     let p = Project::load(dir)?;
     let source = if p.meta.voice_path.is_absolute() { p.meta.voice_path.clone() } else { dir.join(&p.meta.voice_path) };
     let original = AudioBuffer::read_wav(&source).context("voz original do projeto")?;

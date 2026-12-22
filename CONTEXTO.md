@@ -364,3 +364,27 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   idêntica (md5 do PCM). O vídeo de um arquivo local é do usuário e fica
   fora da pasta: nunca é apagado; só o baixado (`source` na pasta) entra na
   limpeza.
+- 22/12 (0.7.0, primeira fatia do núcleo, no main): escopo fechado com o
+  Leonardo durante o desenho — entram também remover modelos, `dub uninstall`
+  / "Remover todos os dados", modo claro e escuro no aplicativo (Seguir o
+  sistema / Claro / Escuro em Configurações › Aparência; azul #185FA5 no
+  claro e #378ADD no escuro para ligado/selecionado, vermelho só para o que
+  apaga sem volta) e a seção "Espaço em disco" das Configurações com controle
+  em cada linha. "Armazenamento" é um item próprio do menu lateral. A janela
+  de limpeza não tem "Manter tudo" (é o Cancelar). Decidido pelo Claude, por
+  segurança: "manter só o necessário" NÃO apaga o vídeo baixado (a
+  redublagem precisa dele); tirar a imagem do vídeo dublado fica para depois.
+  FEITO: `dub-runtime/src/storage.rs` (`measure`, `clean` com
+  `Keep::{Adjust,Video,None}`, `restore`/`ready`, `missing`, `human`);
+  `Ffmpeg::{to_flac,from_flac,pcm_md5}`; `dub project size [--json]` e
+  `dub project clean [--keep adjust|video|none] [--yes]`
+  (`dub-cli/src/storage_cmd.rs`); `ready` antes de ler áudio em redublagem,
+  ondas, nota, `tune`, dúvidas e comparação; a redublagem falha com a lista
+  do que falta; `dub doctor` lista todos os tipos de modelo. MEDIDO no
+  trecho de 130 s: 124 MB → 42 MB com "manter o necessário", e a redublagem
+  depois da limpeza deu o mesmo md5 da mixagem. FALTA: Lixeira para o vídeo
+  dublado (hoje `Keep::None` apaga direto); recompactar depois de redublar
+  um projeto compactado (os WAV voltam e ficam); registro de onde estão os
+  projetos e `dub project list`; menu inicial; "Liberar em todos"; medir o
+  disco antes de baixar; disco cheio no meio; `--cleanup` e a configuração
+  "ao terminar"; remover modelos; `dub uninstall`; tudo do aplicativo; tema.

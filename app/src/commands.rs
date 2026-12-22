@@ -434,6 +434,7 @@ pub struct DoubtsView {
 
 #[tauri::command]
 pub fn project_doubts(dir: PathBuf) -> CmdResult<DoubtsView> {
+    dub_runtime::storage::ready(&dir).map_err(|e| format!("{e:#}"))?;
     let p = dub_runtime::Project::load(&dir).map_err(|e| format!("{e:#}"))?;
     Ok(DoubtsView { audio: p.audio_hq().unwrap_or_else(|| p.audio()), doubts: dub_runtime::doubts::doubts(&p) })
 }

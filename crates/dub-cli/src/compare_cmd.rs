@@ -177,6 +177,7 @@ pub fn run(args: CompareArgs) -> Result<()> {
         return run_characters(args.project.as_deref().context("informe --project")?, args.json);
     }
     let (a, b, start, duration) = if let Some(dir) = args.project {
+        dub_runtime::storage::ready(&dir)?;
         let p = Project::load(&dir)?;
         let line = &p.lines[p.find_line(args.line.as_deref().context("informe --line")?)?];
         let s = &line.segment;

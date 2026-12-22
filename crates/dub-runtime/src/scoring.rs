@@ -89,6 +89,7 @@ pub fn characters(dir: &Path) -> Result<Vec<CharacterScore>> {
     use dub_core::AudioBuffer;
     use dub_native::{speaker::DEFAULT_MODEL, SpeakerDiarizer};
 
+    crate::storage::ready(dir)?;
     let p = Project::load(dir)?;
     ensure!(
         p.meta.separated,

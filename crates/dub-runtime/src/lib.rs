@@ -17,6 +17,7 @@ pub mod project;
 pub mod quality;
 pub mod recommend;
 pub mod scoring;
+pub mod storage;
 pub mod tuning;
 pub mod voices;
 pub mod wave;

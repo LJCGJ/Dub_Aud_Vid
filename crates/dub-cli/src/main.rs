@@ -2,6 +2,7 @@ mod ask_cmd;
 mod compare_cmd;
 mod models_cmd;
 mod project_cmd;
+mod storage_cmd;
 mod tone_cmd;
 mod wizard;
 
@@ -264,7 +265,15 @@ fn doctor() -> Result<()> {
     println!("\nEngines nativas{}", if r.native_enabled { "" } else { " (desligadas neste build)" });
     r.native.iter().for_each(print);
     println!("\nModelos instalados");
-    for kind in ["whisper", "voices", "translate"] {
+    // Todos os tipos do catálogo, na ordem em que ele os lista: a separação,
+    // o Kokoro e a identificação de falantes também são modelos instalados.
+    let mut kinds: Vec<&str> = Vec::new();
+    for m in &r.models {
+        if !kinds.contains(&m.kind.as_str()) {
+            kinds.push(&m.kind);
+        }
+    }
+    for kind in kinds {
         let names: Vec<&str> = r.models.iter().filter(|m| m.kind == kind && m.installed).map(|m| m.name.as_str()).collect();
         println!(
             "  {:<10} {}",

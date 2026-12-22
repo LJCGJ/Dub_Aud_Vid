@@ -94,6 +94,23 @@ enum ProjectCmd {
         #[arg(long)]
         cpu: bool,
     },
+    /// Mostra quanto o projeto ocupa no disco, por tipo de arquivo
+    Size {
+        dir: PathBuf,
+        /// Os tamanhos em JSON, em bytes
+        #[arg(long)]
+        json: bool,
+    },
+    /// Libera espaço do projeto. Sem --keep, pergunta o que apagar
+    Clean {
+        dir: PathBuf,
+        /// O que manter: adjust (o necessário para ajustar), video (só o vídeo dublado) ou none (nada)
+        #[arg(long)]
+        keep: Option<dub_runtime::storage::Keep>,
+        /// Não pede confirmação para apagar o vídeo dublado
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// Gera o vídeo de novo, sintetizando só as falas que mudaram
     Redub {
         dir: PathBuf,
@@ -249,6 +266,8 @@ pub fn run(args: ProjectArgs) -> Result<()> {
             }
             redub(RedubRequest { project: dir, output: None, force_cpu: cpu }, Some(preview.change))
         }
+        ProjectCmd::Size { dir, json } => crate::storage_cmd::size(&dir, json),
+        ProjectCmd::Clean { dir, keep, yes } => crate::storage_cmd::clean(&dir, keep, yes),
         ProjectCmd::Ask { dir, json, list, answer, no_redub, out, cpu } => {
             if json || list {
                 return crate::ask_cmd::show(&dir, json);

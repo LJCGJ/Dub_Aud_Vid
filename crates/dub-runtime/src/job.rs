@@ -481,10 +481,17 @@ pub fn redub_with_change(
         .with_compiled_gpu(crate::doctor::whisper_gpu_compiled(), crate::doctor::tts_gpu_compiled());
     lower_process_priority();
     on_event(JobEvent::Opened { title: project.meta.title.clone(), work_dir: project.dir.clone() });
-    for f in [project.audio(), project.video()] {
-        if !f.is_file() {
-            anyhow::bail!("arquivo do projeto não encontrado: {} (o vídeo original foi movido ou apagado?)", f.display());
-        }
+    // Um projeto limpo guarda os áudios compactados: voltam antes de usar.
+    crate::storage::ready(&project.dir)?;
+    // Sem a voz do ator ou o áudio em alta a redublagem ainda rodaria, com
+    // outro volume e sem avisar: para aqui e diz o que falta.
+    let missing = crate::storage::missing(&project);
+    if !missing.is_empty() {
+        let names: Vec<String> = missing.iter().map(|f| f.display().to_string()).collect();
+        anyhow::bail!(
+            "faltam arquivos do projeto, movidos ou apagados: {}. Sem eles não dá para redublar; duble o vídeo de novo.",
+            names.join(", ")
+        );
     }
 
     // Só a síntese, com todas as vozes instaladas como elenco: é o cadastro

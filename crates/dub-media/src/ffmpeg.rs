@@ -294,6 +294,38 @@ impl Ffmpeg {
         ])
     }
 
+    /// Guarda um WAV PCM como FLAC: sem perda, perto de metade do tamanho.
+    pub fn to_flac(&self, input: &Path, output: &Path) -> Result<()> {
+        self.run(&["-y", "-i", &input.to_string_lossy(), "-map_metadata", "-1", "-c:a", "flac", &output.to_string_lossy()])
+    }
+
+    /// Devolve o WAV PCM 16-bit de um FLAC gravado por [`to_flac`](Self::to_flac).
+    pub fn from_flac(&self, input: &Path, output: &Path) -> Result<()> {
+        self.run(&["-y", "-i", &input.to_string_lossy(), "-map_metadata", "-1", "-c:a", "pcm_s16le", &output.to_string_lossy()])
+    }
+
+    /// Impressão digital das amostras de um áudio, qualquer que seja o
+    /// formato do arquivo: dois arquivos com o mesmo som têm a mesma.
+    pub fn pcm_md5(&self, input: &Path) -> Result<String> {
+        let mut cmd = Command::new(&self.ffmpeg);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let out = cmd
+            .args(["-hide_banner", "-loglevel", "error", "-i"])
+            .arg(input)
+            .args(["-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "md5", "-"])
+            .output()?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if out.status.success() && text.starts_with("MD5=") {
+            Ok(text)
+        } else {
+            Err(DubError::Media(String::from_utf8_lossy(&out.stderr).trim().to_string()))
+        }
+    }
+
     fn run(&self, args: &[&str]) -> Result<()> {
         debug!(?args, "ffmpeg");
         let out = Command::new(&self.ffmpeg).args(["-hide_banner", "-loglevel", "error"]).args(args).output()?;
