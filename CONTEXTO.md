@@ -347,3 +347,20 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   arquivos a redublagem e as dúvidas realmente usam (a divisão dos grupos é
   estimativa); se a retomada depois de falha funciona; registro de onde está
   cada projeto, porque `dub_work` nasce na pasta em que o comando rodou.
+- 22/12 (0.7.0, medição dos arquivos do projeto; trecho de 130 s, pasta de
+  109 MB, cinco cópias redubladas sem nada mudado):
+  NUNCA LIDOS DEPOIS / REFEITOS PELA PRÓPRIA REDUBLAGEM (57 MB, 52%):
+  `vocals_44k.wav` (22, só gravado), `dub_mix.wav` (22), `voice_dubbed.wav`
+  (11; "Ver ondas", nota e `tune` leem, a redublagem recria), `tts/` (1,3),
+  legendas. Sem eles a mixagem saiu idêntica (mesmo md5).
+  NECESSÁRIOS: `source_44k.wav` (sem ele a redublagem roda mas a mixagem
+  muda: é a referência de volume e o áudio das dúvidas), `voice_16k.wav`
+  (sem ele roda e muda, SEM ERRO: defeito a corrigir, tem de falhar com
+  mensagem), `background_44k.wav`, `source_16k.wav`, `audio_cache/` (sem ele
+  13 de 14 falas são sintetizadas de novo e o resultado não é idêntico: a
+  síntese não é determinística), os três JSON e o vídeo (`job.rs` exige
+  `project.video()` para montar o vídeo final).
+  FLAC sem perda nos quatro WAV necessários: 54 MB → 25 MB, ida e volta
+  idêntica (md5 do PCM). O vídeo de um arquivo local é do usuário e fica
+  fora da pasta: nunca é apagado; só o baixado (`source` na pasta) entra na
+  limpeza.
