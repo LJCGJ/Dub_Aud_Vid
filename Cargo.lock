@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "dub-app"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "dub-core",
@@ -1166,7 +1166,7 @@ dependencies = [
 
 [[package]]
 name = "dub-cli"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -1187,7 +1187,7 @@ dependencies = [
 
 [[package]]
 name = "dub-core"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -1202,7 +1202,7 @@ dependencies = [
 
 [[package]]
 name = "dub-engines-py"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "dub-core",
@@ -1214,7 +1214,7 @@ dependencies = [
 
 [[package]]
 name = "dub-input-video"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "dub-core",
@@ -1225,7 +1225,7 @@ dependencies = [
 
 [[package]]
 name = "dub-media"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "dub-core",
@@ -1238,7 +1238,7 @@ dependencies = [
 
 [[package]]
 name = "dub-models"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "dub-core",
@@ -1253,7 +1253,7 @@ dependencies = [
 
 [[package]]
 name = "dub-native"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "ct2rs",
@@ -1275,7 +1275,7 @@ dependencies = [
 
 [[package]]
 name = "dub-runtime"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "crossbeam-channel",

@@ -136,6 +136,25 @@ dub project redub  <pasta>                        # gera o vídeo de novo
 dub project ask    <pasta>                        # pergunta o que ficou em dúvida e refaz o que mudar
 ```
 
+A pasta de cada projeto guarda o áudio de todas as etapas (perto de 50 MB por
+minuto de vídeo) para poder redublar só o que mudar. Quando o vídeo estiver
+aprovado, dá para liberar esse espaço:
+
+```
+dub project list                                  # todos os projetos, do maior para o menor
+dub project list --details                        # ... abertos por tipo de arquivo
+dub project size   <pasta>                        # quanto um projeto ocupa
+dub project clean  <pasta>                        # pergunta o que apagar
+dub project clean  <pasta> --keep adjust          # mantém o necessário para ajustar, sem perda
+dub project clean  <pasta> --keep video           # fica só o vídeo dublado
+dub project clean  <pasta> --keep none --yes      # apaga tudo, inclusive o vídeo dublado
+```
+
+`--keep adjust` guarda os áudios necessários compactados sem perda: a
+redublagem depois da limpeza dá o mesmo resultado. `--keep none` apaga o
+vídeo dublado direto, sem passar pela Lixeira. O vídeo original, quando é um
+arquivo seu e não um download do Dub, nunca é apagado.
+
 </details>
 
 ## Limites conhecidos

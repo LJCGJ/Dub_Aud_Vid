@@ -459,3 +459,9 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   lixeira e gerenciador de pacotes no Linux, desinstalador e atalhos no
   Windows), não uma adaptação do Windows. O Leonardo vai testar o macOS no
   computador de um amigo; até lá, macOS só com os testes automáticos.
+- 22/12 (0.6.2, pedida pelo Leonardo para testar a limpeza já): só a CLI —
+  `dub doctor` com todos os modelos e `dub project size | clean | list`. O
+  aplicativo é o da 0.6.1. Nesta versão `--keep none` apaga o vídeo dublado
+  direto (a Lixeira entra na 0.7.0) e um projeto compactado volta ao tamanho
+  cheio depois de redublado (a recompactação também é da 0.7.0). O trabalho
+  da 0.7.0 em andamento ficou guardado fora desta versão.
