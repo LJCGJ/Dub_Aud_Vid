@@ -589,3 +589,12 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   tempos; cortar as falas nas pausas reais; tradução com o contexto da cena.
   A interpretação (voz que atua) continua dependendo de um segundo motor em
   placa dedicada.
+- 23/12 (cena do GTA, correção do Leonardo): são DUAS pessoas, não três — a
+  Lucia e um homem — e na versão de três vozes a Lucia saiu com voz de homem
+  e de mulher na mesma frase. As falas sem rótulo (brancas) não são um
+  terceiro personagem: "You're in no position…" é da Lucia (o tom medido,
+  172–211 Hz, é o mesmo das falas de rótulo verde) e "Wow." e "Shut up." são
+  do homem (rótulo roxo, 128 Hz). LIÇÃO para ler a legenda do jogo: a cor do
+  rótulo não basta para dizer quem fala; fala sem rótulo tem de ser atribuída
+  pela voz. Ele gostou de o vídeo já trazer a legenda. Refeito com
+  `dub project assign` (três falas) e enviado (`9_cena_duas_pessoas_video.mp4`).
