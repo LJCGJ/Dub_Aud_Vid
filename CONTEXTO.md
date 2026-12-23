@@ -490,3 +490,21 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   0.7.1, que passa a ser só a remoção de modelos. Código da 0.7.0 em
   andamento, sem commit, na árvore de trabalho do Claude (`storage.rs`,
   `storage_cmd.rs`, `main.rs`, `youtube.rs`, dependências `fs4` e `trash`).
+- 23/12 (DEFEITO GRAVE NO LINUX, achado ao rodar a CLI publicada 0.6.2 no
+  ambiente do Claude; nunca tinha sido rodada uma dublagem com o binário de
+  release do Linux, só `--version`): em máquina com `libvulkan` instalada e
+  NENHUM driver Vulkan (servidor, contêiner, VM, `icd.d` vazio) o `dub video`
+  aborta em "carregando engines…" com "fatal runtime error: Rust cannot
+  catch foreign exceptions", com qualquer modelo e mesmo com `--device cpu`.
+  Pilha (gdb): `whisper_init_with_params_no_state` → `ggml_backend_dev_count`
+  → `ggml_backend_vk_get_device_count` → `ggml_vk_instance_init` lança
+  exceção C++ que atravessa o Rust. Vale para todo release do Linux com
+  Vulkan (desde a 0.1.2). Instalar `mesa-vulkan-drivers` (lavapipe) contorna:
+  com ele o trecho de 130 s dublou em 4m56s no nível Médio (2 núcleos).
+  CORRIGIR ANTES DE QUALQUER OUTRA COISA DA 0.7.0: não deixar a exceção
+  escapar (sondar o Vulkan fora do processo, ou envolver a inicialização num
+  `try/catch` em C++ e cair para a CPU) e ter um teste no CI do Linux que
+  rode uma dublagem curta com o binário de release sem driver Vulkan.
+  Também visto: quando o YouTube recusa o download ("Sign in to confirm
+  you're not a bot" / 403), o Dub mostra o erro cru do yt-dlp em inglês,
+  rotulado como "erro de mídia (ffmpeg)": trocar por mensagem em português.
