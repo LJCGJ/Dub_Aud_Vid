@@ -598,3 +598,17 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   rótulo não basta para dizer quem fala; fala sem rótulo tem de ser atribuída
   pela voz. Ele gostou de o vídeo já trazer a legenda. Refeito com
   `dub project assign` (três falas) e enviado (`9_cena_duas_pessoas_video.mp4`).
+
+## Conferência da transcrição com a legenda do jogo (23/12/2026)
+
+Pedido do usuário: como o vídeo do GTA 6 já traz legenda na tela, usar a legenda para conferir a transcrição.
+Experimento nos 3 primeiros minutos (fora do Dub, script de teste): 2,5 quadros/s, faixa inferior do vídeo, tesseract.
+
+- 51 legendas lidas contra 51 falas do whisper medium.
+- A leitura saiu limpa em 42 das 51; 9 vieram com letras trocadas (fundo claro atrás do texto). Leitura simples, sem tratar cor nem votar entre quadros.
+- A legenda corrigiu 8 erros de sentido do whisper: "sold" (stole), "place" (plates), "put it on you" (pull in here), "We'll see ya" (Lucia), "You're all so crazy" (And also crazy), "oh so" (How so), "abuelan" (abuela), "You're fucking crazy" (She's).
+- A legenda dá pontuação e o corte de cada fala com horário, justamente no trecho 0:43–1:28 onde o whisper devolveu tudo emendado e em minúsculas.
+- A legenda dá rótulos: "Cop:", "Stranger:", e depois "Jason:" e "Lucia:" quando os nomes aparecem.
+- O whisper ouviu falas que a legenda não mostra ("Shit!", "Idiot.", "shut up", "I said that's enough"). Então um confere o outro: nenhum dos dois substitui o outro.
+
+Regra para a 0.8.0: quando houver legenda na tela, o texto dela vale; o whisper fica com o horário e com as falas sem legenda; onde os dois discordam e a leitura da legenda está duvidosa, a fala vira dúvida para o usuário. Cor do rótulo não identifica quem fala (ver correção anterior).
