@@ -523,3 +523,26 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   Teste novo `sem_driver_vulkan_a_sonda_nao_derruba_o_programa` e passo novo
   no CI (Windows e Linux) que o roda com a feature. NÃO conferido: o binário
   de release montado pelo GitHub (só depois da tag) e o Windows sem driver.
+- 23/12 (0.6.3, CI): o passo novo da sonda falhou no Windows do GitHub com
+  `STATUS_DLL_NOT_FOUND` — o executável de teste compilado com Vulkan não
+  abre porque a máquina não tem `vulkan-1.dll`. Não é a correção: o build
+  `--features native-vulkan,native-directml` da CLI passou no mesmo job. O
+  passo ficou só no Linux. (O commit `daf6f31` diz "estourava o tempo do
+  job": estava errado, o job levou 10 minutos; o motivo certo é este.)
+  A CONFERIR depois: o que acontece com o Dub publicado num Windows sem
+  `vulkan-1.dll` (sem driver de vídeo nenhum) — se o pacote não leva a DLL,
+  o programa nem abre, antes de chegar à sonda.
+- 23/12 (primeiro vídeo longo do Leonardo na 0.6.2, GTA 6 de 16 min, nível
+  Alto, `--device gpu --performance max`, Iris Xe): pronto em 96m24s (6,1x);
+  77 min foram separação + transcrição. ACHADOS: (1) o plano diz
+  "transcrição (whisper) → DirectML" mas o motor carregou "em Vulkan": rótulo
+  errado na tela. (2) 27 falantes e 186 de 290 falas "sem certeza do
+  falante" (64%): a camada de incerteza marca a maioria num vídeo longo com
+  muitos personagens; no modo Manual seriam perguntas demais — o teto de
+  perguntas deixou de ser opcional. (3) 8 falantes com gênero incerto.
+  (4) 91 de 286 falas aceleradas acima de 1,25x. (5) o terminal recebeu 180
+  linhas de WARN, uma por fala: tem de virar só o resumo. (6) as barras de
+  progresso se repetem dezenas de vezes quando a linha dos falantes passa
+  da largura do terminal. (7) a lista de tempos do resumo tem 185 itens e
+  sai duas vezes: cortar em alguns e "mais N". Falta o Leonardo dizer como
+  ficou de ouvir.
