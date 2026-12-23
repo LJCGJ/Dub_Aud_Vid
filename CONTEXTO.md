@@ -473,3 +473,20 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   CHANGELOG antes da tag. A FAZER: as notas de cada release no GitHub
   repetirem a seção do CHANGELOG (a sessão do Claude não edita releases: ou
   o workflow passa a fazer isso, ou o Leonardo roda um script).
+- 23/12 (0.6.2 publicada e conferida): tag `v0.6.2` em `65cc06b`, criada pelo
+  Leonardo; release com os 8 arquivos (o macOS só montou na terceira
+  tentativa: o GitHub cancela o job depois de 15 min sem máquina `macos-26`).
+  CLI do Linux baixada e conferida (`dub 0.6.2`, checksum certo). No PC da
+  T2M (Windows): instalada em `D:\dub-teste\cli`, `dub doctor` mostra os seis
+  tipos de modelo, `dub project list` vazio diz que não há projetos. FALTA
+  no Windows: medir, limpar e redublar um projeto de verdade, e o teste do
+  modo Manual com som, pendente desde a 0.6.1. As notas das releases 0.1.0 a
+  0.6.1 ganharam a seção "O que mudou" (script do Leonardo a partir do
+  `CHANGELOG.md`); a da 0.6.2 ainda não. A NUMERAÇÃO da família 0.7 de 22/12
+  vale com este ajuste: medir, limpar e listar pela CLI e o `dub doctor` já
+  saíram na 0.6.2; a 0.7.0 entrega o resto do espaço em disco (Lixeira,
+  recompactar depois de redublar, liberar em todos, menu inicial, aviso de
+  disco cheio) E a aba "Armazenamento" no aplicativo — a aba não fica para a
+  0.7.1, que passa a ser só a remoção de modelos. Código da 0.7.0 em
+  andamento, sem commit, na árvore de trabalho do Claude (`storage.rs`,
+  `storage_cmd.rs`, `main.rs`, `youtube.rs`, dependências `fs4` e `trash`).
