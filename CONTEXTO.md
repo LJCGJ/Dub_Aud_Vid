@@ -508,3 +508,18 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   Também visto: quando o YouTube recusa o download ("Sign in to confirm
   you're not a bot" / 403), o Dub mostra o erro cru do yt-dlp em inglês,
   rotulado como "erro de mídia (ffmpeg)": trocar por mensagem em português.
+- 23/12 (0.6.3, correção do aborto sem driver Vulkan): o ggml marca
+  `vk_instance_initialized = true` ANTES de `vk::createInstance`, então basta
+  provocar a falha uma vez dentro de um `try/catch`: daí em diante ele
+  responde zero placas sem lançar. Feito em
+  `native/vulkan_probe/vulkan_probe.cpp` (`dub_vulkan_device_count`),
+  compilado só com a feature `whisper-vulkan` (`dub-native/build.rs`, `cc`), e
+  chamado uma vez por `vulkan_probe()` em `WhisperTranscriber::load_with_backend`
+  antes de criar o contexto. Vale para a CLI e o aplicativo (mesmo crate), no
+  Linux e no Windows. CONFERIDO no ambiente do Claude com build
+  `--features native-vulkan`: com `VK_DRIVER_FILES=/nao/existe` (reproduz o
+  aborto no binário 0.6.2) a dublagem de um trecho de 25 s vai até o fim com
+  o aviso "nenhum driver respondeu"; com o driver de software, igual a antes.
+  Teste novo `sem_driver_vulkan_a_sonda_nao_derruba_o_programa` e passo novo
+  no CI (Windows e Linux) que o roda com a feature. NÃO conferido: o binário
+  de release montado pelo GitHub (só depois da tag) e o Windows sem driver.

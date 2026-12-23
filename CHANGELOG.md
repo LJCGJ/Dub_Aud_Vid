@@ -8,6 +8,18 @@ do Windows, os pacotes de macOS e Linux e a CLI dos três sistemas.
 As decisões por trás de cada mudança, com o que foi medido e o que ficou em
 aberto, estão em [`CONTEXTO.md`](CONTEXTO.md).
 
+## 0.6.3 — 23/12/2026
+
+Correção para Linux e Windows sem driver de vídeo.
+
+- O Dub fechava com erro fatal em "carregando engines…" em máquinas com o
+  Vulkan instalado e nenhum driver de vídeo: servidores, contêineres,
+  máquinas virtuais e algumas sessões remotas. Acontecia com qualquer modelo
+  e mesmo pedindo para usar só o processador. Agora ele avisa e faz a
+  transcrição no processador.
+- O defeito existia nas versões para Linux e Windows desde a 0.1.2. Quem tem
+  placa de vídeo com driver instalado não era afetado.
+
 ## 0.6.2 — 22/12/2026
 
 Espaço em disco, só na CLI. O aplicativo é o mesmo da 0.6.1.

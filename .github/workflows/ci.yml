@@ -205,6 +205,14 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo build -p dub-cli --features native-vulkan
 
+      # A 0.6.2 e as anteriores abortavam ao carregar o whisper numa máquina com
+      # o Vulkan instalado e sem driver (servidor, contêiner, VM). O teste
+      # esconde os drivers e chama a sonda: se a exceção C++ escapar, o
+      # processo de testes cai.
+      - name: Sonda do Vulkan sem driver (Windows e Linux)
+        if: runner.os != 'macOS'
+        run: cargo test -p dub-native --features whisper-vulkan vulkan -- --nocapture
+
       # O binário de debug já foi compilado por `cargo test`; reaproveitamos para não
       # pagar um segundo build completo (whisper.cpp + CTranslate2 + Tauri) em release.
       - name: Smoke test da CLI (pipeline com engines mock)

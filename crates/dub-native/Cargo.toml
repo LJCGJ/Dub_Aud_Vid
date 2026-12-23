@@ -50,3 +50,4 @@ ct2rs = { version = "0.10", default-features = false, features = ["ruy", "senten
 
 [build-dependencies]
 cxx-build = "1"
+cc = "1"

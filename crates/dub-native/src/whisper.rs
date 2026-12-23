@@ -24,6 +24,27 @@ pub struct WhisperTranscriber {
     unrecognized: Mutex<Vec<(f64, f64)>>,
 }
 
+/// Conta as placas Vulkan uma vez, por um caminho que não derruba o
+/// programa. Ver `native/vulkan_probe/vulkan_probe.cpp`: sem isto, carregar
+/// qualquer modelo aborta numa máquina com o Vulkan instalado e sem driver.
+#[cfg(feature = "whisper-vulkan")]
+fn vulkan_probe() {
+    extern "C" {
+        fn dub_vulkan_device_count() -> std::os::raw::c_int;
+    }
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: função C sem argumentos; a exceção C++ fica dentro dela.
+        let count = unsafe { dub_vulkan_device_count() };
+        if count < 0 {
+            warn!("o Vulkan está instalado mas nenhum driver respondeu: a transcrição roda na CPU");
+        }
+    });
+}
+
+#[cfg(not(feature = "whisper-vulkan"))]
+fn vulkan_probe() {}
+
 impl WhisperTranscriber {
     /// `model` pode ser um caminho para o `.bin` ou um nome curto (`medium`,
     /// `large-v3`, `small-q5_1`...) que será resolvido nos diretórios de modelos.
@@ -36,6 +57,7 @@ impl WhisperTranscriber {
     pub fn load_with_backend(model: &str, device: Device, threads: usize, backend: Option<&dub_core::Backend>) -> Result<Self> {
         let path = resolve_model(model)?;
         whisper_rs::install_logging_hooks();
+        vulkan_probe();
 
         // Sem backend de GPU compilado, o whisper.cpp roda em CPU mesmo com use_gpu=true.
         let mut device = effective_device(device);
@@ -1139,5 +1161,30 @@ mod tests {
     fn missing_model_is_clear_error() {
         let e = resolve_model("definitely-not-a-model").unwrap_err().to_string();
         assert!(e.contains("não encontrado"));
+    }
+}
+
+#[cfg(all(test, feature = "whisper-vulkan"))]
+mod vulkan_tests {
+    /// O defeito da 0.6.2 e anteriores: com a biblioteca do Vulkan instalada e
+    /// nenhum driver, contar as placas lançava uma exceção C++ e o programa
+    /// abortava ao carregar qualquer modelo, mesmo para rodar na CPU. Se a
+    /// sonda deixar a exceção escapar, este teste não falha: ele derruba o
+    /// processo de testes inteiro, que é o mesmo sinal.
+    #[test]
+    fn sem_driver_vulkan_a_sonda_nao_derruba_o_programa() {
+        extern "C" {
+            fn dub_vulkan_device_count() -> std::os::raw::c_int;
+        }
+        // Só este teste do crate toca no Vulkan: esconde os drivers antes
+        // da primeira (e única) inicialização dele.
+        std::env::set_var("VK_DRIVER_FILES", "/nao/existe.json");
+        std::env::set_var("VK_ICD_FILENAMES", "/nao/existe.json");
+        super::vulkan_probe();
+        // Depois da sonda o ggml não tenta de novo: responde sem lançar.
+        let count = unsafe { dub_vulkan_device_count() };
+        if cfg!(target_os = "linux") {
+            assert!(count <= 0, "com os drivers escondidos não pode haver placa: {count}");
+        }
     }
 }
