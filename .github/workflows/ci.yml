@@ -209,8 +209,11 @@ jobs:
       # o Vulkan instalado e sem driver (servidor, contêiner, VM). O teste
       # esconde os drivers e chama a sonda: se a exceção C++ escapar, o
       # processo de testes cai.
-      - name: Sonda do Vulkan sem driver (Windows e Linux)
-        if: runner.os != 'macOS'
+      # Só no Linux: é onde dá para esconder os drivers por variável de
+      # ambiente, e no Windows este passo recompila o whisper.cpp inteiro e
+      # estoura o tempo do job. A correção em si vale para os dois.
+      - name: Sonda do Vulkan sem driver (Linux)
+        if: runner.os == 'Linux'
         run: cargo test -p dub-native --features whisper-vulkan vulkan -- --nocapture
 
       # O binário de debug já foi compilado por `cargo test`; reaproveitamos para não
