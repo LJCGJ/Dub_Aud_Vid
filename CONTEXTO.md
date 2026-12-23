@@ -625,3 +625,10 @@ A primeira leitura cortava a faixa da legenda baixo demais e perdia parte do tex
 - Horário: a legenda aparece até 1 s antes ou depois da fala; o corte das falas emendadas foi feito pelo volume da faixa de voz, à mão.
 
 Teste entregue: 3 minutos refeitos à mão (62 falas, 3 vozes: pf_dora, pm_santa, pm_alex), arquivo 10. Atribuições que são palpite: "Ah, shit." (0:33) para a Lucia; horários de "Quê?" (1:20) e "Já chega." (1:23).
+
+## 0.6.3 publicada (23/12/2026)
+
+Release v0.6.3 com os 8 arquivos. O job do macOS foi cancelado na fila 4 vezes antes de rodar (run 51340948023, tentativa 6 passou).
+Conferido no binário publicado da CLI do Linux (soma SHA256 confere): com `VK_DRIVER_FILES=/nao/existe`, um trecho de 25 s foi dublado até o fim em 3m27s, com o aviso "o Vulkan está instalado mas nenhum driver respondeu: a transcrição roda na CPU". Na 0.6.2 o mesmo caso derrubava o programa.
+SHA256 do zip da CLI do Windows 0.6.3: 2efc3d622f768e96e7ea2e82b8f13a0cb2afad22d7e2d2565c9fb2f79eedf1f6
+Falta: o Leonardo rodar o script das notas para a 0.6.2 e a 0.6.3.
