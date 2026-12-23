@@ -546,3 +546,20 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   da largura do terminal. (7) a lista de tempos do resumo tem 185 itens e
   sai duas vezes: cortar em alguns e "mais N". Falta o Leonardo dizer como
   ficou de ouvir.
+- 23/12 (GTA 6, comparação placa × processador e leitura do resultado; o
+  Leonardo mandou o original e o dublado): os 3 primeiros minutos dublados
+  no ambiente do Claude com a CLI 0.6.2 publicada, `--device cpu`, nível
+  Alto, 2 núcleos: 14m22s (4,8x). No PC dele o vídeo inteiro na placa (Iris
+  Xe, Vulkan) levou 6,1x com 8 núcleos: a placa integrada não compensou.
+  RESULTADO IGUAL nos dois: 51 falas nos 3 minutos em ambos, 47 começando no
+  mesmo instante, 32 com o mesmo texto. MEDIDO no dublado dele (legenda
+  embutida): 286 falas; 65 com janela menor que 0,7 s (várias de 0,3 s com
+  uma frase inteira, ex. 12:44 "Droga, temos que perdê-la." em 0,3 s); 66
+  falas acima de 25 caracteres por segundo; volume da faixa dublada −23,8
+  LUFS contra −24,2 da original. DEFEITO DE ORIGEM visto no texto
+  reconhecido: em diálogo rápido o whisper medium devolve trechos longos em
+  minúsculas e sem pontuação (12 de 51 falas começam em minúscula, 5 longas
+  sem nenhuma pontuação), então a fala de duas pessoas vira uma linha só,
+  cortada a cada 5–6 s no meio da frase, traduzida ao pé da letra ("relaxar
+  mano", "dizer uau a qualquer um") e dita por uma voz só. É o ponto de
+  partida da 0.8.0: sem frases bem cortadas não há falante nem sincronia.
