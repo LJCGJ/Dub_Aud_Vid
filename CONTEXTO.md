@@ -563,3 +563,29 @@ Próximo passo planejado: entrada por pasta de áudios extraídos de um jogo.
   cortada a cada 5–6 s no meio da frase, traduzida ao pé da letra ("relaxar
   mano", "dizer uau a qualquer um") e dita por uma voz só. É o ponto de
   partida da 0.8.0: sem frases bem cortadas não há falante nem sincronia.
+- 23/12 (voz "parece o Google Tradutor lendo" — veredito do Leonardo no GTA 6;
+  testes de ouvido no trecho 0:43–1:01, feitos à mão no ambiente do Claude):
+  (a) só reescrevendo o texto das três falas em português natural e pontuado,
+  com a mesma voz: "tá melhor do que estava". (b) ACHADO: o vídeo de
+  gameplay tem a LEGENDA DO PRÓPRIO JOGO na tela, com o texto exato, a
+  pontuação e quem fala (rótulo "Stranger:" em verde e em roxo; falas sem
+  rótulo em branco). Lida quadro a quadro, a cena é: verde "Listen, bro.
+  It's your lucky day." / roxo "Oh, really? How so?" / verde "It's actually
+  not my car. I actually stole it." / roxo "You stole it? Thought you said
+  this was your mom's car?" / branco "Wow." / branco "You're in no position
+  to say "wow" to anybody." / verde "Just follow my lead and we'll be outta
+  this shit, okay?" / branco "Shut up." O whisper tinha juntado tudo em três
+  blocos sem pontuação e trocado palavras ("I stole it from my mother relax
+  homie" não existe na cena); a reescrita (a) do Claude, feita sobre esse
+  texto, também errou o sentido ("mandar ninguém parar" em vez de "dizer
+  uau"). (c) cena refeita no projeto editando `segments.json` e
+  `characters.json` à mão: 8 falas no lugar de 3, cortadas nas pausas da voz
+  do ator (silencedetect na `voice_16k.wav`), três vozes (pf_dora, pm_santa,
+  pm_alex — a distribuição por pessoa é palpite), texto traduzido da legenda
+  do jogo; redublagem refez só as 8. Enviada ao Leonardo
+  (`8_cena_refeita_video.mp4`). CAMINHO PARA A 0.8.0 se ele aprovar de
+  ouvido: em vídeo de jogo com legenda na tela, ler a legenda (OCR) e usá-la
+  como texto, pontuação e pista de quem fala, com o whisper só para os
+  tempos; cortar as falas nas pausas reais; tradução com o contexto da cena.
+  A interpretação (voz que atua) continua dependendo de um segundo motor em
+  placa dedicada.
