@@ -612,3 +612,16 @@ Experimento nos 3 primeiros minutos (fora do Dub, script de teste): 2,5 quadros/
 - O whisper ouviu falas que a legenda não mostra ("Shit!", "Idiot.", "shut up", "I said that's enough"). Então um confere o outro: nenhum dos dois substitui o outro.
 
 Regra para a 0.8.0: quando houver legenda na tela, o texto dela vale; o whisper fica com o horário e com as falas sem legenda; onde os dois discordam e a leitura da legenda está duvidosa, a fala vira dúvida para o usuário. Cor do rótulo não identifica quem fala (ver correção anterior).
+
+### Correção da conferência com a legenda (23/12/2026, mesma data)
+
+A primeira leitura cortava a faixa da legenda baixo demais e perdia parte do texto. Relida com a faixa inteira (duas linhas):
+
+- As 9 legendas "com letras trocadas" eram corte errado da imagem, não fundo claro. Com a faixa inteira todas as falas dos 3 minutos saíram legíveis.
+- A legenda TEM as falas curtas que eu disse que faltavam ("Ah, shit.", "Idiot.", "Wow.", "Shut up.", "What?", "That's enough.", "Hang tight."): aparecem numa segunda linha, cinza e sem rótulo, embaixo da fala principal. É a fala de outra pessoa ao mesmo tempo.
+- A cor do rótulo identifica quem fala, sim, neste jogo: verde = Lucia, roxo = Jason, verde-água = policial, do começo ao fim, e bate com os nomes quando "Jason:" e "Lucia:" aparecem. O erro anterior (terceira pessoa) veio de eu tratar a linha cinza como rótulo branco. A regra "cor não basta" fica trocada por: rótulo colorido identifica; linha cinza sem rótulo é de outra pessoa e precisa da voz ou do contexto.
+- O tom da voz NÃO separa os dois nesta cena: a Lucia fala baixo (124–167 Hz) de 0:43 a 0:57, na mesma faixa do Jason. A medida que usei antes para justificar a divisão não sustentava a conclusão.
+- Pela legenda, "Shut up." (1:00) é da Lucia e o "Wow." antes dele é do Jason (rótulo roxo). Na versão anterior estava invertido e o usuário não notou.
+- Horário: a legenda aparece até 1 s antes ou depois da fala; o corte das falas emendadas foi feito pelo volume da faixa de voz, à mão.
+
+Teste entregue: 3 minutos refeitos à mão (62 falas, 3 vozes: pf_dora, pm_santa, pm_alex), arquivo 10. Atribuições que são palpite: "Ah, shit." (0:33) para a Lucia; horários de "Quê?" (1:20) e "Já chega." (1:23).
