@@ -739,3 +739,16 @@ Teste fora do Dub: Gemma 3 4B (GGUF Q4_K_M, 2,5 GB, licença Gemma, não Apache)
 
 Conclusão: modelo pequeno em CPU melhora o registro e o gênero, mas não é confiável sozinho; precisa da guarda e do Marian de reserva, e não resolve o tamanho. Arquivo 14 enviado para o Leonardo ouvir (mesmas vozes do 13). Não há nada disso no código do Dub ainda.
 A decidir: integrar um modelo de linguagem (llama.cpp em Rust, download de 2,5 GB, só nos níveis Alto/Ultra) ou testar antes outros modelos e licenças (Phi-4-mini MIT, Qwen 2.5 7B Apache).
+
+## Voz sem emoção: teste de um segundo motor no processador (24/12/2026)
+
+Leonardo achou o arquivo 14 (tradução nova) "bem melhor" que o 13 e pediu solução para a voz robotizada, sem emoção.
+
+Testado fora do Dub: Chatterbox Multilingual (Resemble AI, 0,5 B, licença MIT, 23 idiomas com português, controle de intensidade da emoção `exaggeration`, marca-d'água de IA Perth embutida na saída; existe exportação ONNX de terceiros; a página do modelo cita um ajuste próprio para português do Brasil, não testado). Pacote `chatterbox-tts` 0.1.7, torch CPU, 2 núcleos, sem GPU.
+- Funciona no processador: 6 falas, de 1,6 a 5,1 s de áudio, em 22 a 42 s cada: 8 a 14 vezes mais lento que o tempo real aqui. 61 falas ≈ 30 min; o vídeo de 16 min (316 falas) ≈ 2,5 h neste ambiente. No PC dele (8 threads) deve ser mais rápido; não medido.
+- As 6 falas foram entendidas por um reconhecedor em português (uma virou pergunta: "Você está morto?").
+- Voz de referência usada: trechos das vozes do próprio Dub (pf_dora e pm_santa), não a voz dos atores. Ou seja, sem clonagem; o timbre fica o das vozes atuais e o motor só dá a interpretação.
+- Intensidade usada: 0,4 a 1,0 por fala, escolhida à mão. No Dub viria da fala original (volume e tom em relação ao normal do personagem).
+- A medida de variação de tom não separou os motores; quem decide é o ouvido dele. Enviado `teste_voz_com_emocao.mp3`.
+Pendências se ele aprovar: decidir a referência (vozes do Dub ou a voz original de cada personagem, que é clonagem e ele tinha decidido evitar); rodar em ONNX dentro do Dub (o Dub não usa Python); download de alguns GB; só nos níveis Alto/Ultra.
+Instalação teve um tropeço: o componente da marca-d'água (`perth`) precisa de `setuptools<81` no Python 3.13.
