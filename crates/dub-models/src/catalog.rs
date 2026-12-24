@@ -144,6 +144,25 @@ fn speaker_model() -> ModelEntry {
     }
 }
 
+/// Reconhecedor de texto do PP-OCRv3 (PaddleOCR, Apache-2.0), no formato
+/// ONNX distribuído com o RapidOCR. Fica na nossa release de modelos para o
+/// endereço não mudar; o workflow `models.yml` confere a soma ao publicar.
+fn screen_text_model() -> ModelEntry {
+    let name = "ch_PP-OCRv3_rec_infer";
+    ModelEntry {
+        kind: ModelKind::ScreenText,
+        name: name.into(),
+        description: "Lê a legenda que o vídeo mostra na tela, para conferir a transcrição".into(),
+        files: vec![FileSpec {
+            url: format!("{MODELS_RELEASE}/{name}.onnx"),
+            name: format!("{name}.onnx"),
+            size_mb: 10,
+            archive: false,
+        }],
+        default: true,
+    }
+}
+
 /// Catálogo embutido. Curto de propósito: só o que faz sentido para dublagem
 /// EN → PT-BR. Modelos fora daqui continuam funcionando por caminho.
 pub fn catalog() -> Vec<ModelEntry> {
@@ -171,6 +190,8 @@ pub fn catalog() -> Vec<ModelEntry> {
         kokoro(),
         // --- falantes --------------------------------------------------------
         speaker_model(),
+        // --- legenda da tela -------------------------------------------------
+        screen_text_model(),
     ]
 }
 

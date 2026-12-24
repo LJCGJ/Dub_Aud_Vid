@@ -1,7 +1,7 @@
 name: Models
 
-# Converte modelos de tradução (Hugging Face → CTranslate2 int8) e publica os
-# .tar.gz na release fixa `models-v1`, de onde `dub models download` baixa.
+# Converte modelos de tradução (Hugging Face → CTranslate2 int8), separa o
+# leitor da legenda da tela e publica tudo na release fixa `models-v1`, de onde `dub models download` baixa.
 # Rode manualmente (workflow_dispatch) quando adicionar/atualizar um tradutor.
 on:
   workflow_dispatch:
@@ -51,8 +51,35 @@ jobs:
             dist/*.tar.gz
             dist/*.sha256
 
+  # Leitor da legenda da tela: o reconhecedor do PP-OCRv3 em ONNX vem dentro
+  # do pacote rapidocr-onnxruntime (PyPI). A versão e as somas são fixas: se
+  # o arquivo mudar, o job falha em vez de publicar outra coisa.
+  screen-text:
+    runs-on: ubuntu-latest
+    env:
+      WHEEL: rapidocr_onnxruntime-1.2.3-py3-none-any.whl
+      WHEEL_SHA256: c707d3a6eb72d13119afe9602d3cc36d8b2a4a4d74e9575cf1b0e67ed6a27819
+      MODEL: ch_PP-OCRv3_rec_infer.onnx
+      MODEL_SHA256: 897a3ededb38fee0dae2c1ccee38241f37df202c9509e3abca02e9217c5ee615
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Baixar e conferir
+        run: |
+          python -m pip download --quiet --no-deps --dest whl rapidocr-onnxruntime==1.2.3
+          echo "$WHEEL_SHA256  whl/$WHEEL" | sha256sum -c -
+          mkdir -p dist
+          unzip -j "whl/$WHEEL" "rapidocr_onnxruntime/models/$MODEL" -d dist
+          echo "$MODEL_SHA256  dist/$MODEL" | sha256sum -c -
+          cd dist && sha256sum "$MODEL" > "$MODEL.sha256"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: screen-text
+          path: dist/*
+
   publish:
-    needs: convert
+    needs: [convert, screen-text]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v7
@@ -65,7 +92,7 @@ jobs:
           tag_name: ${{ inputs.release_tag }}
           name: Modelos convertidos (${{ inputs.release_tag }})
           body: |
-            Modelos de tradução convertidos para CTranslate2 (int8) pelo workflow `models.yml`.
-            Instale com `dub models download <nome>`. Licenças: as dos modelos originais (CC-BY-4.0 / Apache-2.0, Helsinki-NLP).
+            Modelos de tradução convertidos para CTranslate2 (int8) e o leitor da legenda da tela (PP-OCRv3, ONNX), publicados pelo workflow `models.yml`.
+            Instale com `dub models download <nome>`. Licenças: as dos modelos originais (CC-BY-4.0 / Apache-2.0, Helsinki-NLP; Apache-2.0, PaddleOCR).
           files: dist/*
           prerelease: true
