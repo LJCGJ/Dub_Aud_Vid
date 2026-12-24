@@ -696,3 +696,9 @@ Limites conhecidos:
 - Aviso do jogo colado na fala entra no texto ("Hands up! Use R to aim at the…").
 - Nomes em forma longa e curta ("Stefanie Gates"/"Stefanie") são tratados como pessoas diferentes.
 - A posição da legenda é fixa; no aplicativo não há chave para desligar (só o padrão ligado).
+
+Segunda rodada da dublagem dos 3 minutos (24/12/2026), com a regra da fala apagada: 5 personagens (Stranger roxo 24 falas, Stranger verde 27, Cop 7, Jason 1, Lucia 2), 8 falas em dúvida (todas as apagadas), 27m42s. Arquivo 12 enviado ao Leonardo, sem retoque.
+Defeitos vistos nessa rodada:
+- O policial recebeu voz feminina (`pf_bela`): a estimativa de gênero pelo tom errou com ele gritando (190–219 Hz). É da estimativa de gênero, não da legenda.
+- "Idiot." (0:36) foi para o policial; devia ser da Lucia. Causa: a fala principal "junto" era escolhida pelo horário da voz, que a colou na fala seguinte. Corrigido depois dessa rodada: a fala apagada guarda com qual fala dividiu a tela (`ScreenCue.beside`). Não rodei a dublagem de novo.
+- Mesmo com a correção, a regra "último personagem diferente" erra quando há três pessoas na cena (previsto: "What?" de 1:21 e "I said that's enough" de 1:30). Por isso essas falas ficam em dúvida.

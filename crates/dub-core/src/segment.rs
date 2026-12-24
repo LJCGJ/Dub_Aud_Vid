@@ -180,6 +180,10 @@ pub struct ScreenCue {
     /// `false` quando nenhuma palavra da fala foi reconhecida na voz: o
     /// horário veio de quando a legenda apareceu, que é menos preciso.
     pub heard: bool,
+    /// Para a fala apagada: rótulo e cor da fala principal que estava na
+    /// tela junto com ela. A fala apagada é de outra pessoa, não dessa.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<(Option<String>, Option<u16>)>,
 }
 
 impl Segment {
@@ -495,7 +499,7 @@ mod tests {
     #[test]
     fn merge_fragments_keeps_screen_lines_of_different_people_apart() {
         let cue = |label: &str, hue: u16, aside: bool| {
-            Some(ScreenCue { label: Some(label.into()), hue: Some(hue), aside, heard: true })
+            Some(ScreenCue { label: Some(label.into()), hue: Some(hue), aside, heard: true, beside: None })
         };
         let line = |i: usize, a: f64, b: f64, t: &str, c: Option<ScreenCue>| {
             let mut s = Segment::new(i, a, b, t);

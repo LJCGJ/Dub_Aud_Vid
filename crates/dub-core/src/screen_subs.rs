@@ -391,7 +391,17 @@ pub fn reconcile(voice: &[Segment], words: &[TimedWord], lines: &[ScreenLine]) -
         }
         spans.push((start, end));
         let mut s = Segment::new(0, start, end, l.text.clone());
-        s.screen = Some(ScreenCue { label: l.label.clone(), hue: l.hue, aside: l.aside, heard: was_heard });
+        // A fala principal que dividiu a tela com a fala apagada.
+        let beside = l.aside.then(|| {
+            let shared = |m: &&&ScreenLine| (l.end.min(m.end) - l.start.max(m.start)).max(0.0);
+            lines
+                .iter()
+                .filter(|m| !m.aside && shared(m) > 0.0)
+                .max_by(|a, b| shared(a).total_cmp(&shared(b)))
+                .map(|m| (m.label.clone(), m.hue))
+        });
+        s.screen =
+            Some(ScreenCue { label: l.label.clone(), hue: l.hue, aside: l.aside, heard: was_heard, beside: beside.flatten() });
         out.push(s);
     }
     // O que a transcrição ouviu onde não havia legenda nenhuma.
@@ -618,7 +628,6 @@ pub fn apply_cues(segments: &mut [Segment]) -> CueStats {
         if !s.screen.as_ref().is_some_and(|c| c.aside) {
             continue;
         }
-        // A fala principal que estava na tela junto: a mais próxima no tempo.
         let gap = |a: f64, b: f64| {
             if s.end < a {
                 a - s.end
@@ -628,11 +637,19 @@ pub fn apply_cues(segments: &mut [Segment]) -> CueStats {
                 0.0
             }
         };
-        let Some(&(_, _, with)) =
-            labelled.iter().filter(|l| gap(l.0, l.1) <= 4.0).min_by(|x, y| gap(x.0, x.1).total_cmp(&gap(y.0, y.1)))
-        else {
-            continue;
-        };
+        // A legenda diz com qual fala a apagada dividiu a tela; sem isso,
+        // vale a fala rotulada mais próxima no tempo.
+        let shown = s.screen.as_ref().and_then(|c| c.beside.as_ref()).and_then(|(label, hue)| {
+            let label = norm(label.as_ref()?);
+            let group = match (hue, hues.get(&label)) {
+                (Some(h), Some(g)) => g.iter().position(|x| hue_distance(*x, *h) <= SAME_HUE).unwrap_or(0),
+                _ => 0,
+            };
+            order.iter().position(|o| *o == (label.clone(), group)).map(|i| person[i])
+        });
+        let near =
+            labelled.iter().filter(|l| gap(l.0, l.1) <= 4.0).min_by(|x, y| gap(x.0, x.1).total_cmp(&gap(y.0, y.1))).map(|l| l.2);
+        let Some(with) = shown.or(near) else { continue };
         let other =
             labelled.iter().filter(|l| l.2 != with && l.0 <= s.start && s.start - l.1 <= 30.0).max_by(|x, y| x.0.total_cmp(&y.0));
         if let Some(&(_, _, p)) = other {
@@ -798,6 +815,7 @@ mod tests {
         assert_eq!(r.segments[1].source_text, "Wow.");
         assert!((r.segments[1].start - 11.6).abs() < 1e-9);
         assert_eq!(r.segments[1].screen.as_ref().map(|c| c.aside), Some(true));
+        assert_eq!(r.segments[1].screen.as_ref().and_then(|c| c.beside.clone()), Some((Some("Stranger".into()), Some(66))));
         assert_eq!(r.corrected, 0);
     }
 
@@ -840,7 +858,13 @@ mod tests {
 
     fn cued(start: f64, label: Option<&str>, hue: Option<u16>, aside: bool, voice: &str, status: SpeakerStatus) -> Segment {
         let mut s = Segment::new(0, start, start + 1.0, "x");
-        s.screen = (label.is_some() || aside).then(|| ScreenCue { label: label.map(str::to_string), hue, aside, heard: true });
+        s.screen = (label.is_some() || aside).then(|| ScreenCue {
+            label: label.map(str::to_string),
+            hue,
+            aside,
+            heard: true,
+            beside: None,
+        });
         s.speaker = Some(Speaker(voice.into()));
         s.speaker_status = Some(status);
         s
@@ -907,6 +931,16 @@ mod tests {
         apply_cues(&mut segs);
         assert_eq!(segs[7].speaker, Some(Speaker("tela:Stranger 300".into())));
         assert_eq!(segs[7].speaker_status, Some(U));
+
+        // A voz pôs a fala cinza colada na fala seguinte, do roxo; mas a
+        // legenda diz que ela estava na tela com a do verde: é do roxo.
+        let mut late = cued(8.05, None, None, true, "f9", K);
+        late.screen.as_mut().unwrap().beside = Some((Some("Stranger".into()), Some(78)));
+        let mut segs2 = segs[..7].to_vec();
+        segs2.push(cued(8.0, Some("Stranger"), Some(300), false, "f2", C));
+        segs2.push(late);
+        apply_cues(&mut segs2);
+        assert_eq!(segs2[8].speaker, Some(Speaker("tela:Stranger 300".into())));
     }
 
     #[test]
