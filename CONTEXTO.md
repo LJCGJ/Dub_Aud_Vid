@@ -752,3 +752,14 @@ Testado fora do Dub: Chatterbox Multilingual (Resemble AI, 0,5 B, licença MIT, 
 - A medida de variação de tom não separou os motores; quem decide é o ouvido dele. Enviado `teste_voz_com_emocao.mp3`.
 Pendências se ele aprovar: decidir a referência (vozes do Dub ou a voz original de cada personagem, que é clonagem e ele tinha decidido evitar); rodar em ONNX dentro do Dub (o Dub não usa Python); download de alguns GB; só nos níveis Alto/Ultra.
 Instalação teve um tropeço: o componente da marca-d'água (`perth`) precisa de `setuptools<81` no Python 3.13.
+
+## Entonação guiada pela fala original (24/12/2026)
+
+Leonardo ouviu a amostra do segundo motor ("muito melhor") e pediu a entonação mais próxima do vídeo original, mantendo esse padrão de voz com emoção.
+
+Teste (fora do Dub, Chatterbox Multilingual, CPU): o motor recebe três condições separadas, e dá para misturar as fontes:
+- timbre (`speaker_emb` e a referência do decodificador `s3gen`): das vozes do Dub (pf_dora, pm_santa). A voz do ator não vai para a saída.
+- estilo (`cond_prompt_speech_tokens`): da fala ORIGINAL daquela linha (completada com outras falas do mesmo personagem até ~4 s, a linha por último).
+- intensidade (`emotion_adv`): calculada da fala original: 0,55 + 0,2·z, com z = 0,6·(volume em relação ao normal do personagem) + 0,4·(tom em relação ao normal), limitada a 0,3–1,0.
+Nas 6 falas: Lucia "You're fucking dead!" (tom +13 semitons acima do normal dela) → 0,88; "Don't you call me crazy" (+5,5) → 0,75; Jason ficou entre 0,50 e 0,54. Todas entendidas por reconhecedor em português ("Você tá morto!" de novo virou pergunta). 21 a 36 s por fala em 2 núcleos.
+Enviado `teste_original_e_dublagem_guiada.mp3`: cada fala original seguida da dublada. Se a entonação acompanha, quem diz é o ouvido dele; eu não medi isso.
