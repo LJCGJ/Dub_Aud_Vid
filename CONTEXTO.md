@@ -723,3 +723,19 @@ Pendências que isto mostra:
 - O primeiro personagem masculino ainda recebe a voz faber (Piper) por padrão; a decisão de 21/12 era pm_alex e pm_santa primeiro, Piper de reserva. Conferir de onde vem.
 - O perfil de tom não é aplicado sozinho no fim do trabalho; hoje é `tune --apply`, personagem por personagem.
 - Gênero pelo tom erra com quem grita (policial).
+
+## Tradução: o que é o "inglês" e teste de um modelo de linguagem pequeno (24/12/2026)
+
+O "inglês" que o Leonardo ouvia de 0 a 29 s era a fala do policial "Ei, espere aí." (15,4–16,6 s do áudio só da dublagem): português, mas "Ei" soa como "Hey", e no arquivo 12 o policial estava com voz de mulher. A faixa dublada inteira foi conferida com reconhecedor de fala em português: só as falas previstas. Não há voz original vazando.
+
+Tradutor atual: `opus-mt-tc-big-en-pt` (Marian), fala por fala, sem contexto. Erros nos 3 minutos: registro formal ("Vá se foder", "Não se mexa"), gênero ("Não me chame de louco" dito à Lucia), sentido ("troque os pratos", "mate o motor", "sair do seu cabelo", "siga minha pista"), e corta pedaços ("Listen, bro." some).
+
+Teste fora do Dub: Gemma 3 4B (GGUF Q4_K_M, 2,5 GB, licença Gemma, não Apache) via llama-cpp-python, 2 núcleos, sem GPU.
+- Fala por fala com contexto: ruim. Em ~10 de 61 traduziu a fala vizinha; inventou gíria; amaciou palavrão.
+- Bloco numerado de 8 falas, com 3 anteriores de contexto: bem melhor. Registro natural ("A gente tava brigando", "Beleza, entra aqui", "desliga o motor"), gênero certo ("louca"), "placa" certo. 4,2 s por fala (257 s para 61). Falhas: um bloco saiu deslocado de uma fala; palavra em inglês deixada ("miss", "Okay"); alguns sentidos errados ("Você vai morrer!", "Fica quieta" para "Fuck you").
+- Guarda automática que funcionou: descartar tradução com palavra em inglês, igual a uma fala anterior de outro texto, ou mais parecida com a tradução Marian da vizinha do que com a própria; bloco com 2+ avisos é refeito em blocos de 4 (corrigiu o deslocamento).
+- Tamanho: pedir limite de letras na própria tradução piorou tudo (mais inglês, frases sem sentido). Pedir depois para encurtar só as que não cabem corta demais ("Pra sua mãe?" no lugar de "Você roubou? Não era o carro da sua mãe?"). O modelo de 4B não controla tamanho.
+- As traduções naturais são mais longas: sem escolher por tamanho, 35 de 61 falas passaram de 1,25x e 5 se sobrepuseram (até 1,65 s, acima dos limites do `timing::place`). Escolhendo por fala a melhor versão que cabe (14 letras por segundo de janela + silêncio): 40 do modelo, 9 encurtadas, 12 do Marian; 0 sobreposições; 26 aceleradas acima de 1,25x.
+
+Conclusão: modelo pequeno em CPU melhora o registro e o gênero, mas não é confiável sozinho; precisa da guarda e do Marian de reserva, e não resolve o tamanho. Arquivo 14 enviado para o Leonardo ouvir (mesmas vozes do 13). Não há nada disso no código do Dub ainda.
+A decidir: integrar um modelo de linguagem (llama.cpp em Rust, download de 2,5 GB, só nos níveis Alto/Ultra) ou testar antes outros modelos e licenças (Phi-4-mini MIT, Qwen 2.5 7B Apache).
