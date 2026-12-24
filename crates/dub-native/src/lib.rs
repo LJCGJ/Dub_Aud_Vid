@@ -44,6 +44,11 @@ mod kokoro_vocab;
 #[cfg(feature = "kokoro")]
 pub use kokoro::KokoroSynthesizer;
 
+#[cfg(feature = "piper")]
+pub mod screen_text;
+#[cfg(feature = "piper")]
+pub use screen_text::TextReader;
+
 #[cfg(feature = "diarize")]
 pub mod gender_axis;
 #[cfg(feature = "diarize")]

@@ -75,6 +75,7 @@ fn kind_title(k: ModelKind) -> &'static str {
         ModelKind::Separate => "Separação voz/instrumental (MDX-Net)",
         ModelKind::Kokoro => "Vozes Kokoro (feminina pf_dora, masculinas pm_alex/pm_santa)",
         ModelKind::Speaker => "Identificação de falantes (WeSpeaker)",
+        ModelKind::ScreenText => "Leitor da legenda da tela (PP-OCR)",
     }
 }
 

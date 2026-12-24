@@ -23,6 +23,8 @@ pub enum ModelKind {
     Kokoro,
     /// Impressão de voz para identificar falantes (WeSpeaker).
     Speaker,
+    /// Leitor da legenda que o vídeo mostra na tela (PP-OCR).
+    ScreenText,
 }
 
 impl ModelKind {
@@ -34,10 +36,19 @@ impl ModelKind {
             ModelKind::Separate => "separate",
             ModelKind::Kokoro => "kokoro",
             ModelKind::Speaker => "speaker",
+            ModelKind::ScreenText => "screen-text",
         }
     }
-    pub fn all() -> [ModelKind; 6] {
-        [ModelKind::Whisper, ModelKind::Voice, ModelKind::Translate, ModelKind::Separate, ModelKind::Kokoro, ModelKind::Speaker]
+    pub fn all() -> [ModelKind; 7] {
+        [
+            ModelKind::Whisper,
+            ModelKind::Voice,
+            ModelKind::Translate,
+            ModelKind::Separate,
+            ModelKind::Kokoro,
+            ModelKind::Speaker,
+            ModelKind::ScreenText,
+        ]
     }
 }
 

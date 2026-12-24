@@ -632,3 +632,17 @@ Release v0.6.3 com os 8 arquivos. O job do macOS foi cancelado na fila 4 vezes a
 Conferido no binário publicado da CLI do Linux (soma SHA256 confere): com `VK_DRIVER_FILES=/nao/existe`, um trecho de 25 s foi dublado até o fim em 3m27s, com o aviso "o Vulkan está instalado mas nenhum driver respondeu: a transcrição roda na CPU". Na 0.6.2 o mesmo caso derrubava o programa.
 SHA256 do zip da CLI do Windows 0.6.3: 2efc3d622f768e96e7ea2e82b8f13a0cb2afad22d7e2d2565c9fb2f79eedf1f6
 Falta: o Leonardo rodar o script das notas para a 0.6.2 e a 0.6.3.
+
+## Legenda da tela: decisão e primeiro pedaço (24/12/2026)
+
+Decisão do Leonardo: sempre que o vídeo tiver legenda na tela, o Dub compara a legenda com a transcrição, e a legenda tem prioridade (é a que acerta mais).
+Trabalho na branch `legenda-do-jogo`. A numeração da versão fica para a hora de publicar (o plano dizia 0.7.x para disco/instalador e 0.8.0 para vozes; isto passou na frente por pedido dele).
+
+Motor escolhido: reconhecedor do PP-OCRv3 em ONNX (`ch_PP-OCRv3_rec_infer.onnx`, 10 MB, Apache-2.0, a lista de caracteres vem no metadado `character` do próprio arquivo), no mesmo ONNX Runtime das vozes. Sem dependência nova.
+- O detector de texto da mesma família é lento demais: 928 s para 450 quadros em 2 núcleos. Não é usado.
+- No lugar dele, `find_lines` acha as linhas por imagem (pixel claro em traço fino; sequência clara com mais de 22 px é cenário) e só se lê o quadro cuja tinta mudou (`ink_signature`/`same_ink`).
+
+Feito: `crates/dub-native/src/screen_text.rs` (`Rgb`, `find_lines`, `ink_signature`, `TextReader::read_line/read_band`), `ModelKind::ScreenText` (pasta `screen-text`), exemplo `screen_text_dump`, 5 testes.
+Medido com o exemplo nos 3 primeiros minutos do GTA 6 (450 quadros, binário de depuração, 2 núcleos): 41 s; 61 das 62 falas lidas sem erro de letra, com confiança de 0,89 a 0,99; o lixo lido do cenário ficou em 0,16–0,34 (corte em 0,6 separa). Falha conhecida: "Cop: You okay, miss?" (1:04), com cenário claro atrás, não foi achada.
+
+Falta, nesta ordem: (1) entrada do modelo no catálogo, com endereço estável para baixar; (2) tirar os quadros do vídeo pelo ffmpeg dentro do Dub; (3) juntar as leituras em falas (início, fim, rótulo, cor do rótulo, linha cinza de outra pessoa); (4) casar com as falas do whisper: texto da legenda, horário da voz, dúvida quando discordam; (5) opção na CLI e no aplicativo; (6) achar sozinho onde fica a legenda (hoje a faixa é fixa: 80% da largura, de 83,5% a 97,5% da altura); (7) testar em outros jogos.
