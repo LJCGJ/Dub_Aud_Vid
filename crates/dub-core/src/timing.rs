@@ -101,9 +101,88 @@ pub fn plan_all(segments: &mut [Segment], dubbed_lens: &[f64], cfg: &TimingConfi
     plans
 }
 
+/// Pausa mínima entre o fim de uma fala dublada e o começo da seguinte.
+const BREATH: f64 = 0.08;
+/// Quanto uma fala pode começar antes do ator para dar lugar a si mesma.
+const MAX_EARLY: f64 = 0.6;
+/// Quanto uma fala pode atrasar para esperar a anterior terminar.
+const MAX_LATE: f64 = 0.8;
+
+/// Decide onde cada fala dublada começa de verdade, para uma não tocar em
+/// cima da outra.
+///
+/// `starts` são os inícios das falas do ator, em ordem; `durations`, quanto
+/// dura cada dublagem já na velocidade final (0 para trecho sem dublagem,
+/// que é ignorado). Em português a fala costuma sair mais longa que a
+/// janela do original, e num diálogo rápido a sobra invadia a fala
+/// seguinte: duas vozes sintetizadas ao mesmo tempo. Aqui a fala que não
+/// cabe primeiro recua para o silêncio que houver antes dela; se ainda
+/// invadir, a seguinte espera. Os dois movimentos têm limite, para a voz
+/// não se afastar da boca: acima dele sobra alguma sobreposição.
+pub fn place(starts: &[f64], durations: &[f64]) -> Vec<f64> {
+    let mut placed = starts.to_vec();
+    let spoken: Vec<usize> = (0..starts.len()).filter(|&i| durations.get(i).copied().unwrap_or(0.0) > 0.0).collect();
+    // 1. Recuar para o silêncio anterior o que invadiria a fala seguinte.
+    for k in 0..spoken.len() {
+        let i = spoken[k];
+        let Some(&next) = spoken.get(k + 1) else { break };
+        let need = placed[i] + durations[i] + BREATH - starts[next];
+        if need <= 0.0 {
+            continue;
+        }
+        let floor = if k == 0 { 0.0 } else { placed[spoken[k - 1]] + durations[spoken[k - 1]] + BREATH };
+        let free = (placed[i] - floor).max(0.0);
+        placed[i] -= need.min(free).min(MAX_EARLY);
+    }
+    // 2. O que ainda invade faz a seguinte esperar.
+    for k in 1..spoken.len() {
+        let (prev, i) = (spoken[k - 1], spoken[k]);
+        let earliest = placed[prev] + durations[prev] + BREATH;
+        if placed[i] < earliest {
+            placed[i] = earliest.min(starts[i] + MAX_LATE);
+        }
+    }
+    placed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fala_que_nao_cabe_recua_para_o_silencio_de_antes() {
+        // Janela de 0,3 s, dublagem de 1,2 s, 2 s de silêncio antes.
+        let p = place(&[0.0, 3.0, 3.3], &[0.8, 1.2, 1.0]);
+        assert_eq!(p[0], 0.0);
+        assert!((p[1] - 2.4).abs() < 1e-9, "{p:?}"); // recuou o limite, 0,6 s
+                                                     // O resto a seguinte espera: começa quando a anterior termina.
+        assert!((p[2] - (2.4 + 1.2 + BREATH)).abs() < 1e-9, "{p:?}");
+        assert!(p[1] + 1.2 <= p[2]);
+    }
+
+    #[test]
+    fn quem_cabe_nao_sai_do_lugar() {
+        let starts = [1.0, 3.0, 5.0];
+        assert_eq!(place(&starts, &[1.5, 1.0, 2.0]), starts);
+    }
+
+    #[test]
+    fn sem_silencio_antes_a_seguinte_espera_ate_o_limite() {
+        // Três falas coladas, todas longas demais.
+        let p = place(&[0.0, 1.0, 2.0], &[1.5, 1.5, 1.5]);
+        assert_eq!(p[0], 0.0);
+        assert!((p[1] - 1.58).abs() < 1e-9, "{p:?}");
+        // A terceira precisaria atrasar 1,16 s; o limite é 0,8 s.
+        assert!((p[2] - 2.8).abs() < 1e-9, "{p:?}");
+    }
+
+    #[test]
+    fn trecho_sem_dublagem_nao_atrapalha() {
+        // O do meio é canto (sem áudio): não entra na conta.
+        let p = place(&[0.0, 0.5, 1.0], &[1.2, 0.0, 1.0]);
+        assert_eq!(p[1], 0.5);
+        assert!((p[2] - 1.28).abs() < 1e-9, "{p:?}");
+    }
 
     fn seg(start: f64, end: f64) -> Segment {
         Segment::new(0, start, end, "x")

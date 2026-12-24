@@ -954,6 +954,20 @@ impl Pipeline {
         let actor = actor_voice.as_ref().and_then(|p| AudioBuffer::read_wav(p).ok());
         let mut levels: Vec<(f64, f64, f32, f32)> = Vec::new();
 
+        // Estica tudo primeiro: só com a duração final de cada fala dá para
+        // decidir onde ela começa sem tocar em cima da vizinha.
+        let mut stretched: Vec<Option<AudioBuffer>> = Vec::with_capacity(total);
+        for (src, plan) in dubbed.iter().zip(&plans) {
+            self.check_cancel()?;
+            stretched.push(match src {
+                Some(src) if (plan.speed - 1.0).abs() > 0.01 => Some(self.stretcher.stretch(src, plan.speed)?),
+                other => other.clone(),
+            });
+        }
+        let starts: Vec<f64> = segments.iter().map(|s| s.start).collect();
+        let final_lens: Vec<f64> = stretched.iter().map(|a| a.as_ref().map(|a| a.duration()).unwrap_or(0.0)).collect();
+        let placed = crate::timing::place(&starts, &final_lens);
+
         for (i, (seg, plan)) in segments.iter().zip(&plans).enumerate() {
             self.check_cancel()?;
             let Some(src) = &dubbed[i] else {
@@ -967,23 +981,25 @@ impl Pipeline {
                 report(Stage::Fit, i + 1, total, "");
                 continue;
             };
-            let a = if (plan.speed - 1.0).abs() > 0.01 { self.stretcher.stretch(src, plan.speed)? } else { src.clone() };
+            let a = stretched[i].clone().unwrap_or_else(|| src.clone());
             if plan.overflow > 0.3 {
                 warn!(index = seg.index, overflow = plan.overflow, "dublagem transborda além da janela");
             }
             let gain = if seg.overlapped { self.config.voice_gain * self.config.overlap_gain } else { self.config.voice_gain };
-            voice_track.mix_at(&a, seg.start, gain)?;
-            speech_windows.push((seg.start, seg.start + a.duration()));
-            dub_ends.push((seg.index, seg.start + a.duration()));
+            let at = placed[i];
+            voice_track.mix_at(&a, at, gain)?;
+            speech_windows.push((at, at + a.duration()));
+            dub_ends.push((seg.index, at + a.duration()));
             if let Some(actor) = &actor {
                 let theirs = rms_of(&slice(actor, seg.start, seg.end).samples);
-                levels.push((seg.start, seg.start + a.duration(), theirs, rms_of(&a.samples) * gain));
+                levels.push((at, at + a.duration(), theirs, rms_of(&a.samples) * gain));
             }
             // Um log por trecho: é por aqui que se descobre por que um cue saiu
             // mudo, corrido ou atrasado.
             info!(
                 index = seg.index,
                 inicio = format!("{:.2}", seg.start),
+                posto_em = format!("{:.2}", at),
                 janela = format!("{:.2}", seg.duration()),
                 tts = format!("{:.2}", src.duration()),
                 final_ = format!("{:.2}", a.duration()),

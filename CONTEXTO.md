@@ -702,3 +702,10 @@ Defeitos vistos nessa rodada:
 - O policial recebeu voz feminina (`pf_bela`): a estimativa de gênero pelo tom errou com ele gritando (190–219 Hz). É da estimativa de gênero, não da legenda.
 - "Idiot." (0:36) foi para o policial; devia ser da Lucia. Causa: a fala principal "junto" era escolhida pelo horário da voz, que a colou na fala seguinte. Corrigido depois dessa rodada: a fala apagada guarda com qual fala dividiu a tela (`ScreenCue.beside`). Não rodei a dublagem de novo.
 - Mesmo com a correção, a regra "último personagem diferente" erra quando há três pessoas na cena (previsto: "What?" de 1:21 e "I said that's enough" de 1:30). Por isso essas falas ficam em dúvida.
+
+## Vozes sobrepostas (24/12/2026)
+
+O Leonardo ouviu o arquivo 12 e apontou voz sobreposta. Medido: 7 das 61 falas terminavam depois de a seguinte começar (0,07 a 0,45 s). O planejador já acelera até 1,35x e usa o silêncio seguinte; o que sobra (`overflow`) era mixado em cima da próxima fala. Com a legenda as falas ficaram mais curtas e mais numerosas, e o defeito apareceu mais.
+
+Correção: `timing::place(inícios, durações finais)`, chamada em `fit_and_mix` depois de esticar todas as falas. A fala que não cabe recua para o silêncio anterior (até 0,6 s); se ainda invadir, a seguinte espera (até 0,8 s); pausa mínima de 0,08 s entre falas. Acima dos limites sobra sobreposição, de propósito, para a voz não se afastar da boca. Vale para qualquer vídeo, com ou sem legenda.
+Mesmo projeto remixado (`dub project redub`, 1m06s, nenhuma fala gerada de novo): 0 sobreposições; 13 falas mudaram de lugar, a maior em 0,53 s. Arquivo 12 reenviado só com essa mudança.
