@@ -150,6 +150,9 @@ struct VideoArgs {
     /// Não buscar a legenda do próprio vídeo no YouTube (usa sempre o whisper)
     #[arg(long)]
     no_online_subs: bool,
+    /// Não ler a legenda que o vídeo mostra na tela (fica só a transcrição)
+    #[arg(long)]
+    no_screen_text: bool,
     /// Usa engines falsas (teste do pipeline sem modelos)
     #[arg(long, hide = true)]
     mock: bool,
@@ -378,6 +381,7 @@ fn video(a: VideoArgs) -> Result<()> {
         content: a.content,
         subtitles: a.subs,
         online_subtitles: !a.no_online_subs,
+        screen_text: !a.no_screen_text,
     };
 
     let (tx, rx) = crossbeam_channel::unbounded::<Progress>();

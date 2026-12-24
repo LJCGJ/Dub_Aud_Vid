@@ -142,6 +142,10 @@ pub struct PipelineConfig {
     /// Com voz isolada, ajustar início/fim de cada trecho ao instante em que a
     /// voz original realmente soa (o whisper marca com folga, sobretudo em canto).
     pub align_to_voice: bool,
+    /// Falas lidas da legenda que o vídeo mostra na tela. Quando há, o texto
+    /// delas vale mais que o da transcrição, e o rótulo decide quem fala.
+    #[serde(skip)]
+    pub screen_lines: Vec<crate::screen_subs::ScreenLine>,
     /// Aproximar a dublagem da voz original: tom (até ±4 semitons) e brilho.
     pub match_voice: bool,
     /// Volume do fundo original na mixagem final (0..1).
@@ -219,6 +223,7 @@ impl Default for PipelineConfig {
             diarize: true,
             detect_gender: true,
             align_to_voice: true,
+            screen_lines: Vec::new(),
             match_voice: true,
             background_gain: 0.9,
             duck_gain: 0.2,
@@ -425,6 +430,40 @@ impl Pipeline {
         }
         segments.retain(|s| !s.source_text.trim().is_empty() && s.end > s.start);
         log_marks("reconhecimento", &segments);
+        // Legenda da tela: o texto e a divisão das falas vêm dela; o horário,
+        // das palavras que a transcrição cronometrou.
+        if !self.config.screen_lines.is_empty() {
+            let words = self.engines.transcriber.words();
+            if words.is_empty() {
+                warn!("a legenda da tela foi lida, mas esta transcrição não dá o horário de cada palavra: fica o texto da transcrição");
+            } else {
+                let before = segments.len();
+                let r = crate::screen_subs::reconcile(&segments, &words, &self.config.screen_lines);
+                info!(
+                    transcricao = before,
+                    legenda = self.config.screen_lines.len(),
+                    resultado = r.segments.len(),
+                    corrigidas = r.corrected,
+                    sem_voz = r.unheard,
+                    so_voz = r.voice_only,
+                    avisos_fora = r.dropped,
+                    "texto das falas tirado da legenda da tela"
+                );
+                report(
+                    Stage::Transcribe,
+                    100,
+                    100,
+                    &format!(
+                        "legenda da tela: {} falas ({} com texto corrigido, {} só na voz)",
+                        r.heard + r.unheard,
+                        r.corrected,
+                        r.voice_only
+                    ),
+                );
+                segments = r.segments;
+                log_marks("legenda da tela", &segments);
+            }
+        }
         // O reconhecimento às vezes marca o início de uma fala muitos segundos
         // antes de a voz começar. Com a voz isolada em mãos, cada trecho vai
         // para onde há voz antes de juntar frases: um trecho esticado assim
@@ -473,7 +512,22 @@ impl Pipeline {
         if let (Some(dia), true) = (&self.engines.diarizer, self.config.diarize) {
             report(Stage::Diarize, 0, 1, "identificando falantes");
             segments = dia.diarize(&voice_path, segments)?;
-            let n_spk = dia.speakers().len();
+            let cues = crate::screen_subs::apply_cues(&mut segments);
+            if cues.characters > 0 {
+                info!(
+                    personagens = cues.characters,
+                    confirmadas = cues.resolved,
+                    trocadas = cues.reassigned,
+                    "quem fala decidido pela legenda da tela"
+                );
+            }
+            let mut n_spk = dia.speakers().len();
+            if cues.characters > 0 {
+                let mut seen: Vec<&crate::Speaker> = segments.iter().filter_map(|s| s.speaker.as_ref()).collect();
+                seen.sort_by(|a, b| a.0.cmp(&b.0));
+                seen.dedup();
+                n_spk = seen.len();
+            }
             let doubtful: Vec<String> = segments
                 .iter()
                 .filter(|s| matches!(s.speaker_status, Some(st) if st != crate::SpeakerStatus::Confirmed))

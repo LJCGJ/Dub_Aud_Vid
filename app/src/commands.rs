@@ -176,6 +176,7 @@ pub fn start_dub(app: AppHandle, state: State<'_, AppState>, args: StartArgs) ->
         content: s.content,
         subtitles: None,
         online_subtitles: s.online_subtitles,
+        screen_text: true,
     };
 
     let cancel = Arc::new(AtomicBool::new(false));

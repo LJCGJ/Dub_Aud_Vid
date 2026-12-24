@@ -45,6 +45,13 @@ pub trait Transcriber: Engine {
     fn unrecognized(&self) -> Vec<(f64, f64)> {
         Vec::new()
     }
+
+    /// As palavras da última transcrição, cada uma com o seu horário. É o que
+    /// permite pôr o texto de uma legenda no instante em que ele foi dito.
+    /// Engines que não cronometram palavra por palavra devolvem vazio.
+    fn words(&self) -> Vec<crate::screen_subs::TimedWord> {
+        Vec::new()
+    }
 }
 
 /// Traduz texto entre idiomas.

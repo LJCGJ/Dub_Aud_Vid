@@ -22,6 +22,8 @@ pub struct WhisperTranscriber {
     threads: usize,
     /// Trechos da última transcrição com voz e quase nenhum texto.
     unrecognized: Mutex<Vec<(f64, f64)>>,
+    /// Palavras cronometradas da última transcrição.
+    last_words: Mutex<Vec<dub_core::screen_subs::TimedWord>>,
 }
 
 /// Conta as placas Vulkan uma vez, por um caminho que não derruba o
@@ -96,6 +98,7 @@ impl WhisperTranscriber {
             device,
             threads: threads.max(1),
             unrecognized: Mutex::new(Vec::new()),
+            last_words: Mutex::new(Vec::new()),
         })
     }
 
@@ -127,6 +130,10 @@ impl Transcriber for WhisperTranscriber {
 
     fn unrecognized(&self) -> Vec<(f64, f64)> {
         self.unrecognized.lock().map(|u| u.clone()).unwrap_or_default()
+    }
+
+    fn words(&self) -> Vec<dub_core::screen_subs::TimedWord> {
+        self.last_words.lock().map(|w| w.clone()).unwrap_or_default()
     }
 }
 
@@ -264,7 +271,19 @@ impl WhisperTranscriber {
         if let Ok(mut u) = self.unrecognized.lock() {
             *u = unrecognized;
         }
-        if words_look_timed(&words) {
+        // Só entrega as palavras quando o horário delas presta.
+        let timed = words_look_timed(&words);
+        if let Ok(mut w) = self.last_words.lock() {
+            *w = if timed {
+                words
+                    .iter()
+                    .map(|w| dub_core::screen_subs::TimedWord { start: w.start, end: w.end, text: w.text.clone() })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        }
+        if timed {
             return Ok(merge_tiny(segments_from_words(&words, 0.6, 8.0)));
         }
         let mut out = Vec::with_capacity(raw.len());

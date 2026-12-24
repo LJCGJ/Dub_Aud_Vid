@@ -7,7 +7,7 @@ use dub_core::engines::EngineInfo;
 use dub_core::{Backend, DubJob, Lang, Pipeline, PipelineConfig, Progress, Segment};
 use dub_input_video::{VideoInput, VideoOptions};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -48,6 +48,10 @@ pub struct JobRequest {
     /// Para URLs do YouTube, tentar a legenda do próprio vídeo antes do whisper.
     #[serde(default = "default_true")]
     pub online_subtitles: bool,
+    /// Ler a legenda que o vídeo mostra na tela (comum em gameplay) e usar o
+    /// texto e os nomes dela no lugar do que a transcrição ouviu.
+    #[serde(default = "default_true")]
+    pub screen_text: bool,
 }
 
 fn default_true() -> bool {
@@ -75,6 +79,7 @@ impl Default for JobRequest {
             content: dub_core::ContentMode::Speech,
             subtitles: None,
             online_subtitles: true,
+            screen_text: true,
         }
     }
 }
@@ -223,7 +228,12 @@ pub fn run_video_job(req: &JobRequest, cancel: Arc<AtomicBool>, mut on_event: im
     check_cancel(&cancel)?;
 
     // 3. Pipeline ---------------------------------------------------------
-    let cfg = pipeline_config(req);
+    let mut cfg = pipeline_config(req);
+    // Com legenda pronta (arquivo ou YouTube) não há o que conferir na tela.
+    if req.screen_text && input.subtitles.is_none() {
+        cfg.screen_lines = screen_lines(&input.video, &work_dir, &mut on_event);
+        check_cancel(&cancel)?;
+    }
     let stretcher = engines::default_stretcher(req.ffmpeg_stretch)?;
     let built_synth = built.engines.synthesizer.clone();
     let pipeline = Pipeline::new(built.engines, cfg).with_stretcher(stretcher);
@@ -307,6 +317,45 @@ pub fn run_video_job(req: &JobRequest, cancel: Arc<AtomicBool>, mut on_event: im
     };
     on_event(JobEvent::Done(result.clone()));
     Ok(result)
+}
+
+/// Abaixo disto não é legenda: é um letreiro ou um aviso solto na imagem.
+const MIN_SCREEN_LINES: usize = 5;
+
+/// Lê a legenda da tela, se o leitor estiver instalado e o vídeo tiver uma.
+/// Qualquer falha aqui só tira a ajuda da legenda: a dublagem segue.
+#[cfg(feature = "native")]
+fn screen_lines(video: &Path, work_dir: &Path, on_event: &mut impl FnMut(JobEvent)) -> Vec<dub_core::screen_subs::ScreenLine> {
+    use crate::screen_subs;
+    if !screen_subs::model_available() {
+        return Vec::new();
+    }
+    on_event(JobEvent::Status { message: "procurando legenda na tela".into() });
+    let read = dub_media::Ffmpeg::locate()
+        .map_err(anyhow::Error::from)
+        .and_then(|ff| screen_subs::read(&ff, video, screen_subs::Options::default(), |_| {}).map_err(anyhow::Error::from));
+    match read {
+        Ok((lines, _)) if lines.len() >= MIN_SCREEN_LINES => {
+            if let Ok(json) = serde_json::to_string_pretty(&lines) {
+                let _ = std::fs::write(work_dir.join("screen_lines.json"), json);
+            }
+            on_event(JobEvent::Status { message: format!("legenda na tela: {} falas lidas", lines.len()) });
+            lines
+        }
+        Ok(_) => {
+            on_event(JobEvent::Status { message: "sem legenda na tela".into() });
+            Vec::new()
+        }
+        Err(e) => {
+            tracing::warn!("não foi possível ler a legenda da tela: {e:#}");
+            Vec::new()
+        }
+    }
+}
+
+#[cfg(not(feature = "native"))]
+fn screen_lines(_: &Path, _: &Path, _: &mut impl FnMut(JobEvent)) -> Vec<dub_core::screen_subs::ScreenLine> {
+    Vec::new()
 }
 
 fn pipeline_config(req: &JobRequest) -> PipelineConfig {

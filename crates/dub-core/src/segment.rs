@@ -163,6 +163,23 @@ pub struct Segment {
     /// Mesma assinatura, mesmo áudio: é o que permite redublar só o que mudou.
     #[serde(default)]
     pub audio_hash: Option<String>,
+    /// O que a legenda da tela diz sobre esta fala, quando o texto veio dela.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<ScreenCue>,
+}
+
+/// Pista de quem fala, tirada da legenda que o vídeo mostra na tela.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScreenCue {
+    /// Nome mostrado antes da fala ("Cop", "Lucia").
+    pub label: Option<String>,
+    /// Cor do rótulo (matiz, 0–359).
+    pub hue: Option<u16>,
+    /// Fala apagada e sem rótulo, mostrada junto com a de outra pessoa.
+    pub aside: bool,
+    /// `false` quando nenhuma palavra da fala foi reconhecida na voz: o
+    /// horário veio de quando a legenda apareceu, que é menos preciso.
+    pub heard: bool,
 }
 
 impl Segment {
@@ -186,6 +203,7 @@ impl Segment {
             speed_factor: 1.0,
             tuning: None,
             audio_hash: None,
+            screen: None,
         }
     }
 
@@ -333,7 +351,19 @@ pub fn merge_fragments(segs: Vec<Segment>, max_secs: f64) -> Vec<Segment> {
     for s in segs {
         if let Some(last) = out.last_mut() {
             let gap = s.start - last.end;
-            let same_speaker = last.speaker == s.speaker && last.kind == s.kind;
+            // Falas vindas da legenda da tela só se juntam se forem da mesma
+            // pessoa segundo a própria legenda (mesmo rótulo e mesma cor).
+            let same_cue = match (&last.screen, &s.screen) {
+                (None, None) => true,
+                (Some(a), Some(b)) => {
+                    !a.aside && !b.aside && a.label == b.label && a.hue.is_some() == b.hue.is_some() && {
+                        let d = a.hue.unwrap_or(0).abs_diff(b.hue.unwrap_or(0));
+                        d.min(360 - d) <= crate::screen_subs::SAME_HUE
+                    }
+                }
+                _ => false,
+            };
+            let same_speaker = last.speaker == s.speaker && last.kind == s.kind && same_cue;
             let fits = s.end - last.start <= max_secs;
             let continues =
                 !ends_sentence(&last.source_text) || s.source_text.chars().next().map(|c| c.is_lowercase()).unwrap_or(false);
@@ -460,6 +490,43 @@ mod tests {
         assert_eq!(out[0].start, 26.6);
         assert_eq!(out[0].end, 32.0);
         assert_eq!(out[1].index, 1);
+    }
+
+    #[test]
+    fn merge_fragments_keeps_screen_lines_of_different_people_apart() {
+        let cue = |label: &str, hue: u16, aside: bool| {
+            Some(ScreenCue { label: Some(label.into()), hue: Some(hue), aside, heard: true })
+        };
+        let line = |i: usize, a: f64, b: f64, t: &str, c: Option<ScreenCue>| {
+            let mut s = Segment::new(i, a, b, t);
+            s.screen = c;
+            s
+        };
+        // Mesma pessoa (verde 66 e 78 são a mesma cor): junta a frase cortada.
+        let out = merge_fragments(
+            vec![
+                line(0, 0.0, 2.0, "Yeah, he wanted to drive,", cue("Stranger", 78, false)),
+                line(1, 2.1, 4.0, "but he drives badly.", cue("Stranger", 66, false)),
+            ],
+            8.0,
+        );
+        assert_eq!(out.len(), 1);
+        assert!(out[0].screen.is_some());
+        // Outra cor, outra pessoa: não junta, mesmo sem ponto final.
+        let out = merge_fragments(
+            vec![
+                line(0, 0.0, 2.0, "Oh, yeah? Well, you're pretty", cue("Stranger", 300, false)),
+                line(1, 2.1, 4.0, "don't you call me crazy.", cue("Stranger", 66, false)),
+            ],
+            8.0,
+        );
+        assert_eq!(out.len(), 2);
+        // Fala da legenda não se junta com fala só da transcrição.
+        let out = merge_fragments(
+            vec![line(0, 0.0, 2.0, "and then", cue("Cop", 150, false)), line(1, 2.1, 4.0, "we left.", None)],
+            8.0,
+        );
+        assert_eq!(out.len(), 2);
     }
 
     #[test]

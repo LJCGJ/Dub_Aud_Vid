@@ -672,3 +672,27 @@ Achados para o passo seguinte (casar com a voz):
 - O horário da legenda não é o da voz (até 1 s de diferença). O plano é alinhar as palavras da legenda com as palavras cronometradas do whisper (`Word` em `whisper.rs`, hoje interno), o que pede levar as palavras até o pipeline.
 
 Falta: casar com a transcrição; opção na dublagem (CLI e aplicativo); achar a posição da legenda sozinho; outros jogos; rodar o workflow Models.
+
+## Legenda da tela dentro da dublagem (24/12/2026)
+
+Pergunta do Leonardo: o Dub compara a transcrição com a legenda para ficar mais completo, e com a legenda tira sozinho as dúvidas de voz? Sim; foi o que entrou agora na branch `legenda-do-jogo`.
+
+- `Transcriber::words()` (novo, padrão vazio): palavras cronometradas da última transcrição. O whisper nativo entrega; legenda pronta e whisper em Python, não.
+- `Segment.screen: Option<ScreenCue>` (rótulo, cor, linha apagada, se foi ouvida).
+- `screen_subs::reconcile(falas, palavras, legenda)`: alinha as palavras das duas em ordem (Needleman-Wunsch), e uma palavra só casa com fala que estava na tela a até 2,5 s. Texto e divisão vêm da legenda; início e fim, da primeira e da última palavra casada. Fala rotulada ou apagada sem palavra casada fica com o horário da tela (`heard: false`); linha sem rótulo e sem voz sai (aviso do jogo); fala da transcrição fora da legenda fica.
+- `screen_subs::apply_cues(falas)`, depois da identificação pela voz: cada (rótulo, cor) é um personagem; falas rotuladas saem confirmadas. Dois rótulos diferentes viram a mesma pessoa só se a voz aponta o mesmo falante nos dois (2+ falas, 60%+) e um aparece depois que o outro some. Cor rara num rótulo (menos de 2 falas ou de 20%) é leitura errada e vai para a cor principal. Fala apagada vai, em dúvida, para o último personagem diferente que falou.
+- `merge_fragments` não junta falas da legenda de pessoas diferentes.
+- `JobRequest.screen_text` (padrão ligado), `--no-screen-text` na CLI; o aplicativo usa o padrão. A leitura roda antes do pipeline e grava `screen_lines.json` no projeto. Com menos de 5 falas lidas, ou com legenda pronta (arquivo ou YouTube), não entra.
+- Exemplos para medir: `whisper_words` (dub-native), `reconcile_dump` (dub-core).
+
+Medido nos 3 primeiros minutos do GTA 6, dublagem completa (binário de depuração, 2 núcleos, 30 min):
+- Transcrição: 49 falas. Com a legenda: 62 falas, todas com o texto da legenda; 23 tinham texto diferente; 3 sem palavra casada ("Wow." duas vezes e "Lucia."); nenhuma só da voz.
+- Quem fala, só pela voz: 61 falas, 30 confirmadas, 31 em dúvida. Com a legenda: 6 em dúvida (as linhas cinza), 25 confirmadas pela legenda, 3 trocadas. Verde 23 falas, roxo 22, policial 5: igual à divisão conferida à mão.
+
+Limites conhecidos:
+- No trecho de 3 minutos "Jason" e "Lucia" aparecem em 1 e 2 falas no fim: pouco para ligar ao "Stranger" roxo e verde, e viram personagens à parte. No vídeo inteiro há 10 e 74 falas com esses nomes; não medido ainda.
+- A tradução continua a mesma (Marian, fala por fala): "change the plates" virou "troque os pratos". A legenda corrige o inglês, não o português.
+- A cor do rótulo ainda erra quando o cenário atrás do nome é colorido (Lucia saiu laranja em 13 de 87 falas no vídeo inteiro).
+- Aviso do jogo colado na fala entra no texto ("Hands up! Use R to aim at the…").
+- Nomes em forma longa e curta ("Stefanie Gates"/"Stefanie") são tratados como pessoas diferentes.
+- A posição da legenda é fixa; no aplicativo não há chave para desligar (só o padrão ligado).
