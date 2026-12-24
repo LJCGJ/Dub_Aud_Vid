@@ -19,6 +19,7 @@
 
 use crate::piper::{ort_err, OrtEngine};
 use dub_core::paths::{self, ModelKind};
+use dub_core::screen_subs::LineRead;
 use dub_core::{Device, DubError, Result};
 use ort::value::Tensor;
 use std::path::{Path, PathBuf};
@@ -92,31 +93,44 @@ pub struct Rect {
     pub h: usize,
 }
 
+/// Tinta sem cor (branca ou cinza): o texto das falas.
+const NEUTRAL: u8 = 2;
+/// Tinta colorida: o rótulo com o nome de quem fala, ou enfeite do cenário.
+const COLORED: u8 = 1;
+/// Abaixo desta saturação (0 a 1) a tinta conta como sem cor.
+const MAX_NEUTRAL_SATURATION: f32 = 0.30;
+/// Vão máximo entre o rótulo colorido e o texto que vem depois dele.
+const LABEL_GAP: usize = 30;
+
 /// Onde há tinta de legenda: pixel claro que faz parte de um traço fino.
-/// Áreas claras largas (céu, parede, faróis) ficam de fora.
-pub fn ink_mask(band: &Rgb) -> Vec<bool> {
+/// Áreas claras largas (céu, parede, faróis) ficam de fora. Cada pixel sai
+/// como 0 (nada), [`COLORED`] ou [`NEUTRAL`].
+pub fn ink_mask(band: &Rgb) -> Vec<u8> {
     let (w, h) = (band.width, band.height);
-    let mut mask = vec![false; w * h];
+    let mut mask = vec![0u8; w * h];
+    let value = |x: usize, y: usize| {
+        let p = band.px(x, y);
+        p[0].max(p[1]).max(p[2])
+    };
     for y in 0..h {
         let mut x = 0;
         while x < w {
-            let p = band.px(x, y);
-            if p[0].max(p[1]).max(p[2]) < INK {
+            if value(x, y) < INK {
                 x += 1;
                 continue;
             }
             let start = x;
-            while x < w {
-                let p = band.px(x, y);
-                if p[0].max(p[1]).max(p[2]) < INK {
-                    break;
-                }
+            while x < w && value(x, y) >= INK {
                 x += 1;
             }
-            if x - start <= MAX_STROKE {
-                for m in &mut mask[y * w + start..y * w + x] {
-                    *m = true;
-                }
+            if x - start > MAX_STROKE {
+                continue;
+            }
+            for xx in start..x {
+                let p = band.px(xx, y);
+                let (max, min) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2]));
+                let neutral = f32::from(max - min) < MAX_NEUTRAL_SATURATION * f32::from(max);
+                mask[y * w + xx] = if neutral { NEUTRAL } else { COLORED };
             }
         }
     }
@@ -124,21 +138,37 @@ pub fn ink_mask(band: &Rgb) -> Vec<bool> {
 }
 
 /// Linhas de texto da faixa, de cima para baixo, com uma margem em volta.
+///
+/// As fileiras são achadas pela tinta sem cor: enfeite colorido do cenário
+/// (néon, grafismo) tem traço fino como letra e juntaria tudo numa mancha.
+/// Se não houver nenhuma, tenta com toda a tinta, para legenda colorida.
 pub fn find_lines(band: &Rgb) -> Vec<Rect> {
-    lines_from_mask(&ink_mask(band), band.width, band.height)
+    let mask = ink_mask(band);
+    let lines = lines_from_mask(&mask, band.width, band.height, NEUTRAL);
+    if lines.is_empty() {
+        lines_from_mask(&mask, band.width, band.height, COLORED)
+    } else {
+        lines
+    }
 }
 
-fn lines_from_mask(mask: &[bool], w: usize, h: usize) -> Vec<Rect> {
-    let row_ink: Vec<usize> = (0..h).map(|y| mask[y * w..(y + 1) * w].iter().filter(|m| **m).count()).collect();
+/// `least` é o tipo mínimo de tinta que conta para achar a linha.
+fn lines_from_mask(mask: &[u8], w: usize, h: usize, least: u8) -> Vec<Rect> {
+    let row_ink: Vec<usize> = (0..h).map(|y| mask[y * w..(y + 1) * w].iter().filter(|m| **m >= least).count()).collect();
+    // Cenário cheio de detalhes claros deixa um pouco de tinta em toda
+    // fileira. Texto fica bem acima desse fundo; sem fundo, vale o mínimo.
+    let mut sorted = row_ink.clone();
+    sorted.sort_unstable();
+    let floor = MIN_ROW_INK.max(sorted[h / 2] * 3);
     let mut out = Vec::new();
     let mut y = 0;
     while y < h {
-        if row_ink[y] < MIN_ROW_INK {
+        if row_ink[y] < floor {
             y += 1;
             continue;
         }
         let top = y;
-        while y < h && row_ink[y] >= MIN_ROW_INK {
+        while y < h && row_ink[y] >= floor {
             y += 1;
         }
         let height = y - top;
@@ -146,7 +176,9 @@ fn lines_from_mask(mask: &[bool], w: usize, h: usize) -> Vec<Rect> {
             continue;
         }
         // Colunas com tinta nessa faixa de fileiras; fica o maior grupo.
-        let cols: Vec<usize> = (0..w).filter(|&x| (top..y).any(|yy| mask[yy * w + x])).collect();
+        // Uma letra tem altura: coluna com um pixel só é sujeira do cenário.
+        let has = |x: usize, least: u8| (top..y).filter(|yy| mask[yy * w + x] >= least).take(2).count() == 2;
+        let cols: Vec<usize> = (0..w).filter(|&x| has(x, least)).collect();
         let mut best: Option<(usize, usize, usize)> = None; // (colunas, início, fim)
         let mut i = 0;
         while i < cols.len() {
@@ -160,10 +192,22 @@ fn lines_from_mask(mask: &[bool], w: usize, h: usize) -> Vec<Rect> {
             }
             i = j + 1;
         }
-        let Some((n, x0, x1)) = best else { continue };
+        let Some((n, mut x0, x1)) = best else { continue };
         // Texto de verdade enche a caixa: descarta risco solto e brilho.
         if x1 - x0 < 24 || n * 3 < (x1 - x0) {
             continue;
+        }
+        // O rótulo colorido fica à esquerda do texto, colado nele.
+        let mut x = x0;
+        let mut gap = 0;
+        while x > 0 && gap <= LABEL_GAP {
+            x -= 1;
+            if has(x, COLORED) {
+                x0 = x;
+                gap = 0;
+            } else {
+                gap += 1;
+            }
         }
         let (px, py) = (10, 6);
         let rx = x0.saturating_sub(px);
@@ -183,7 +227,7 @@ pub fn ink_signature(band: &Rgb) -> Vec<u16> {
     for y in 0..band.height {
         let r = y * ROWS / band.height.max(1);
         for x in 0..band.width {
-            if mask[y * band.width + x] {
+            if mask[y * band.width + x] != 0 {
                 let c = x * COLS / band.width.max(1);
                 sig[r * COLS + c] = sig[r * COLS + c].saturating_add(1);
             }
@@ -261,15 +305,72 @@ impl TextReader {
     }
 
     /// Acha as linhas da faixa e lê cada uma, de cima para baixo.
-    pub fn read_band(&self, band: &Rgb) -> Result<Vec<(Rect, Reading)>> {
+    pub fn read_band(&self, band: &Rgb) -> Result<Vec<LineRead>> {
         let mut out = Vec::new();
         for r in find_lines(band) {
-            let reading = self.read_line(&band.crop(r))?;
+            let line = band.crop(r);
+            let reading = self.read_line(&line)?;
             if !reading.text.is_empty() {
-                out.push((r, reading));
+                let (brightness, hue) = line_style(&line, label_fraction(&reading.text));
+                out.push(LineRead { text: reading.text, confidence: reading.confidence, brightness, hue });
             }
         }
         Ok(out)
+    }
+}
+
+/// Claridade da tinta da linha e o matiz (0–359) da parte colorida dentro
+/// da fração `label` da largura, a contar da esquerda. O texto da fala é
+/// branco ou cinza; o rótulo com o nome de quem fala costuma ser colorido.
+/// Medir só onde o rótulo está evita pegar a cor do cenário atrás do texto.
+pub fn line_style(line: &Rgb, label: f32) -> (u8, Option<u16>) {
+    const BIN: usize = 12; // graus por faixa de matiz
+    let limit = ((line.width as f32 * label.clamp(0.0, 1.0)).ceil() as usize).min(line.width);
+    let mut values: Vec<u8> = Vec::new();
+    let mut bins = [0u32; 360 / BIN];
+    for y in 0..line.height {
+        for x in 0..line.width {
+            let p = line.px(x, y);
+            let (r, g, b) = (f32::from(p[0]), f32::from(p[1]), f32::from(p[2]));
+            let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+            if max >= f32::from(INK) {
+                values.push(max as u8);
+            }
+            // A cor do rótulo pode ser mais escura que o texto.
+            if x >= limit || max < 110.0 || (max - min) / max < MAX_NEUTRAL_SATURATION {
+                continue;
+            }
+            let d = max - min;
+            let h = if max == r {
+                60.0 * ((g - b) / d).rem_euclid(6.0)
+            } else if max == g {
+                60.0 * ((b - r) / d + 2.0)
+            } else {
+                60.0 * ((r - g) / d + 4.0)
+            };
+            bins[(h as usize % 360) / BIN] += 1;
+        }
+    }
+    if values.is_empty() {
+        return (0, None);
+    }
+    values.sort_unstable();
+    let brightness = values[values.len() * 9 / 10];
+    // O matiz mais comum, somando as duas faixas vizinhas.
+    let n = bins.len();
+    let around = |i: usize| bins[(i + n - 1) % n] + bins[i] + bins[(i + 1) % n];
+    let best = (0..n).max_by_key(|&i| (around(i), bins[i])).unwrap_or(0);
+    // Poucos pixels coloridos são só a borda suavizada das letras.
+    let hue = (around(best) >= 40).then(|| (best * BIN + BIN / 2) as u16);
+    (brightness, hue)
+}
+
+/// Fração da largura da linha ocupada pelo rótulo `Nome:`, pela contagem de
+/// letras, com folga. Zero quando a linha não tem rótulo.
+fn label_fraction(text: &str) -> f32 {
+    match dub_core::screen_subs::split_label(text) {
+        (Some(name), _) => (((name.chars().count() + 2) as f32) / text.chars().count().max(1) as f32).min(1.0),
+        (None, _) => 0.0,
     }
 }
 
@@ -372,6 +473,57 @@ mod tests {
     }
 
     #[test]
+    fn enfeite_colorido_do_cenario_nao_esconde_a_legenda() {
+        // Grafismo rosa de traço fino em todas as fileiras, e a legenda no meio.
+        let (w, h) = (1400usize, BAND_HEIGHT);
+        let mut img = band(w, h, &fake_text(500, 90, 30));
+        for y in 0..h {
+            for x in (0..w).step_by(40) {
+                let i = (y * w + x) * 3;
+                img.data[i..i + 6].copy_from_slice(&[250, 120, 200, 250, 120, 200]);
+            }
+        }
+        let lines = find_lines(&img);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!((84..=90).contains(&lines[0].y) && lines[0].h <= 40, "{lines:?}");
+    }
+
+    #[test]
+    fn detalhe_claro_em_toda_fileira_nao_esconde_a_legenda() {
+        // Pontos brancos espalhados (12 por fileira) e a legenda no meio.
+        let (w, h) = (1400usize, BAND_HEIGHT);
+        let mut img = band(w, h, &fake_text(500, 90, 30));
+        for y in 0..h {
+            for k in 0..12 {
+                let x = (k * 113 + y * 7) % w;
+                let i = (y * w + x) * 3;
+                img.data[i..i + 3].copy_from_slice(&[240, 240, 240]);
+            }
+        }
+        let lines = find_lines(&img);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!((84..=90).contains(&lines[0].y), "{lines:?}");
+    }
+
+    #[test]
+    fn rotulo_colorido_entra_na_linha() {
+        let (w, h) = (1400usize, BAND_HEIGHT);
+        let mut img = band(w, h, &fake_text(500, 90, 30));
+        // "Rótulo" roxo à esquerda do texto, a 16 px dele.
+        for i in 0..8 {
+            for y in 90..114 {
+                for x in 404 + i * 10..408 + i * 10 {
+                    let k = (y * w + x) * 3;
+                    img.data[k..k + 3].copy_from_slice(&[190, 120, 240]);
+                }
+            }
+        }
+        let lines = find_lines(&img);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].x <= 404, "{lines:?}");
+    }
+
+    #[test]
     fn faixa_vazia_nao_tem_linha() {
         assert!(find_lines(&band(800, BAND_HEIGHT, &[])).is_empty());
         // Um risco fino sozinho não é texto.
@@ -404,6 +556,37 @@ mod tests {
         let r = ctc_decode(&data, 4, &chars);
         assert_eq!(r.text, "Ok");
         assert!((r.confidence - 0.94).abs() < 1e-5);
+    }
+
+    #[test]
+    fn estilo_da_linha_da_claridade_e_cor_do_rotulo() {
+        // Rótulo verde (30 traços) seguido de texto branco.
+        let (w, h) = (600usize, 30usize);
+        let mut data = vec![10u8; w * h * 3];
+        let mut paint = |x0: usize, n: usize, rgb: [u8; 3]| {
+            for i in 0..n {
+                for y in 3..27 {
+                    for x in x0 + i * 10..x0 + i * 10 + 4 {
+                        data[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&rgb);
+                    }
+                }
+            }
+        };
+        paint(10, 8, [150, 240, 110]);
+        paint(120, 40, [245, 245, 245]);
+        let img = Rgb::new(w, h, data).unwrap();
+        let (brightness, hue) = line_style(&img, 0.2);
+        assert!(brightness >= 240, "{brightness}");
+        let hue = hue.expect("rótulo colorido");
+        assert!((90..=114).contains(&hue), "{hue}");
+        // Sem rótulo na leitura, não se procura cor.
+        assert_eq!(line_style(&img, 0.0).1, None);
+        assert!((label_fraction("Cop: Do not move.") - 5.0 / 17.0).abs() < 1e-6);
+        assert_eq!(label_fraction("Do not move."), 0.0);
+
+        // Linha cinza, sem cor.
+        let grey = Rgb::new(40, 10, [160u8, 160, 160].repeat(400)).unwrap();
+        assert_eq!(line_style(&grey, 1.0), (160, None));
     }
 
     #[test]

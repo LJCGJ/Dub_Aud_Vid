@@ -17,6 +17,8 @@ pub mod project;
 pub mod quality;
 pub mod recommend;
 pub mod scoring;
+#[cfg(feature = "native")]
+pub mod screen_subs;
 pub mod storage;
 pub mod tuning;
 pub mod voices;

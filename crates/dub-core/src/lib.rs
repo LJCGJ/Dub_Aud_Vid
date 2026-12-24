@@ -16,6 +16,7 @@ pub mod engines;
 pub mod error;
 pub mod paths;
 pub mod pipeline;
+pub mod screen_subs;
 pub mod segment;
 pub mod subtitles;
 pub mod timing;

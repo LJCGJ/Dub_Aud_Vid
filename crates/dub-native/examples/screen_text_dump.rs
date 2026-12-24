@@ -26,7 +26,11 @@ fn main() {
         if !last_sig.as_ref().is_some_and(|s| same_ink(s, &sig)) {
             let lines = reader.read_band(&band).expect("leitura");
             reads += lines.len();
-            let text = lines.iter().map(|(_, r)| format!("{} ({:.2})", r.text, r.confidence)).collect::<Vec<_>>().join(" || ");
+            let text = lines
+                .iter()
+                .map(|r| format!("{} ({:.2} c{} h{:?})", r.text, r.confidence, r.brightness, r.hue))
+                .collect::<Vec<_>>()
+                .join(" || ");
             if text != last_text {
                 println!("{:6.1}  {}", n as f64 / fps, if text.is_empty() { "—" } else { &text });
                 last_text = text;

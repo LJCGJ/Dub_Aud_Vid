@@ -648,3 +648,27 @@ Medido com o exemplo nos 3 primeiros minutos do GTA 6 (450 quadros, binário de 
 Falta, nesta ordem: (1) entrada do modelo no catálogo, com endereço estável para baixar; (2) tirar os quadros do vídeo pelo ffmpeg dentro do Dub; (3) juntar as leituras em falas (início, fim, rótulo, cor do rótulo, linha cinza de outra pessoa); (4) casar com as falas do whisper: texto da legenda, horário da voz, dúvida quando discordam; (5) opção na CLI e no aplicativo; (6) achar sozinho onde fica a legenda (hoje a faixa é fixa: 80% da largura, de 83,5% a 97,5% da altura); (7) testar em outros jogos.
 
 Catálogo (24/12/2026): o leitor entrou no catálogo como modelo padrão (`ch_PP-OCRv3_rec_infer`, tipo `screen-text`), baixado da nossa release `models-v1`. O `models.yml` ganhou o job `screen-text`, que tira o arquivo do pacote `rapidocr-onnxruntime==1.2.3` do PyPI e confere as duas somas SHA256. **O arquivo ainda não está na release**: antes de juntar esta branch ao `main`, o Leonardo precisa rodar o workflow Models (a partir do `main` com este job), senão `dub models download` falha nesse item. O job não foi executado; só o YAML foi validado e a extração conferida à mão aqui.
+
+## Legenda da tela: do vídeo às falas (24/12/2026)
+
+Feito na branch `legenda-do-jogo`:
+- `dub-media`: `Ffmpeg::region_frames` (parte do quadro em RGB cru, pelo ffmpeg) e `MediaInfo::video_size`.
+- `dub-core/src/screen_subs.rs`: `LineRead`, `FrameRead`, `ScreenLine`, `split_label`, `consolidate`, `similarity`, `to_srt`. Regras: `Nome:` abre a fala; linha clara sem rótulo continua a de cima; linha 45 pontos mais apagada, sem rótulo, é de outra pessoa (`aside`); a mesma fala em quadros seguidos é uma só e fica o texto mais visto; um quadro sem leitura não parte a fala; fala vista num quadro só precisa de confiança ≥ 0,9.
+- `dub-native/screen_text.rs`: a tinta agora tem dois tipos (sem cor e colorida). As fileiras são achadas pela tinta sem cor e o limiar sobe com o fundo (3× a mediana), porque enfeite do cenário juntava tudo numa mancha (foi o que escondia "Cop: You okay, miss?"). O rótulo colorido entra na linha pela esquerda. A cor do rótulo é o matiz mais comum só na fração da linha onde o rótulo está.
+- `dub-runtime/src/screen_subs.rs`: `read(ffmpeg, vídeo, opções)`, 2,5 quadros por segundo, faixa fixa `BOTTOM_BAND`.
+- CLI: `dub screen-text <vídeo> [--start s] [--duration s] [-o falas.srt] [--json]` (em teste).
+
+Medido (binário de depuração, 2 núcleos):
+- 3 primeiros minutos: 62 de 62 falas, sem erro de letra, confiança mínima 0,88, 44 s.
+- Vídeo inteiro (16 min): 316 falas em 4m36s; só 2 com confiança abaixo de 0,8 (uma delas é lixo: "aaosunool"). O whisper tinha dado 290 falas em 77 min de separação e transcrição na GPU do PC da T2M.
+- Cores nos 3 minutos: verde (66/78) em todas as falas da Lucia, roxo (294/306) em todas as do Jason, verde-água (150/162) no policial. Bate com a divisão feita à mão.
+
+Achados para o passo seguinte (casar com a voz):
+- O matiz sai em faixas de 12°; a mesma cor cai em duas faixas vizinhas (66 e 78). Agrupar com folga.
+- Quando o nome aparece, a cor muda: "Stranger" roxo vira "Jason" amarelo-esverdeado (66), "Stranger" verde vira "Lucia" azul (186). Então cor só vale dentro do mesmo rótulo; ligar "Stranger roxo" a "Jason" depende da voz.
+- Muitos personagens secundários usam a mesma cor laranja (24–42): "CO Wilson", "Cop", "Stefanie", "Local". Ali quem separa é o nome.
+- O mesmo nome sai com caixa diferente ("CO Wilson" / "Co Wilson") e em forma longa e curta ("Stefanie Gates" / "Stefanie").
+- Instruções do jogo entram como fala ("Press to threaten the teller"). Não têm voz: caem quando não casarem com a transcrição.
+- O horário da legenda não é o da voz (até 1 s de diferença). O plano é alinhar as palavras da legenda com as palavras cronometradas do whisper (`Word` em `whisper.rs`, hoje interno), o que pede levar as palavras até o pipeline.
+
+Falta: casar com a transcrição; opção na dublagem (CLI e aplicativo); achar a posição da legenda sozinho; outros jogos; rodar o workflow Models.

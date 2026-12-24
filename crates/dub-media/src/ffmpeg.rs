@@ -25,6 +25,17 @@ pub struct MediaInfo {
     pub has_video: bool,
     pub audio_streams: usize,
     pub sample_rate: Option<u32>,
+    /// Largura e altura do vídeo, em pixels.
+    pub video_size: Option<(u32, u32)>,
+}
+
+/// Uma parte retangular do quadro, em frações (0 a 1) da largura e da altura.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Region {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
 }
 
 #[derive(Deserialize)]
@@ -36,6 +47,8 @@ struct ProbeOut {
 struct ProbeStream {
     codec_type: String,
     sample_rate: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
 }
 #[derive(Deserialize)]
 struct ProbeFormat {
@@ -135,7 +148,76 @@ impl Ffmpeg {
             has_video: p.streams.iter().any(|s| s.codec_type == "video"),
             audio_streams: audio.len(),
             sample_rate: audio.first().and_then(|s| s.sample_rate.as_ref()).and_then(|r| r.parse().ok()),
+            video_size: p.streams.iter().find(|s| s.codec_type == "video").and_then(|s| Some((s.width?, s.height?))),
         })
+    }
+
+    /// Entrega a `on_frame` uma parte de cada quadro do vídeo, já na escala
+    /// `out_w` x `out_h`, em RGB (3 bytes por pixel), a `fps` quadros por
+    /// segundo. `on_frame` recebe o número do quadro (a partir de 0) e os
+    /// bytes; devolver `false` para de ler. Devolve quantos quadros leu.
+    #[allow(clippy::too_many_arguments)]
+    pub fn region_frames(
+        &self,
+        input: &Path,
+        region: Region,
+        out_w: usize,
+        out_h: usize,
+        fps: f64,
+        start: f64,
+        duration: Option<f64>,
+        mut on_frame: impl FnMut(usize, &[u8]) -> Result<bool>,
+    ) -> Result<usize> {
+        use std::io::Read;
+        let mut cmd = Command::new(&self.ffmpeg);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        cmd.args(["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-ss"])
+            .arg(format!("{start:.3}"))
+            .arg("-i")
+            .arg(input);
+        if let Some(d) = duration {
+            cmd.arg("-t").arg(format!("{d:.3}"));
+        }
+        let filter = format!(
+            "fps={fps},crop=iw*{:.4}:ih*{:.4}:iw*{:.4}:ih*{:.4},scale={out_w}:{out_h}",
+            region.w, region.h, region.x, region.y
+        );
+        let mut child = cmd
+            .args(["-map", "0:v:0", "-an", "-vf", &filter, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        let mut out = child.stdout.take().ok_or_else(|| DubError::Media("o ffmpeg não abriu a saída".into()))?;
+        let mut buf = vec![0u8; out_w * out_h * 3];
+        let mut n = 0usize;
+        let result = loop {
+            if out.read_exact(&mut buf).is_err() {
+                break Ok(());
+            }
+            match on_frame(n, &buf) {
+                Ok(true) => n += 1,
+                Ok(false) => {
+                    n += 1;
+                    let _ = child.kill();
+                    break Ok(());
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    break Err(e);
+                }
+            }
+        };
+        drop(out);
+        let _ = child.wait();
+        result?;
+        if n == 0 {
+            return Err(DubError::Media("Não foi possível ler a imagem do vídeo.".into()));
+        }
+        Ok(n)
     }
 
     /// Extrai o áudio como WAV mono PCM 16-bit no sample rate pedido

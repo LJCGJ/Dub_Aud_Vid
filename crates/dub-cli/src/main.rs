@@ -2,6 +2,7 @@ mod ask_cmd;
 mod compare_cmd;
 mod models_cmd;
 mod project_cmd;
+mod screen_text_cmd;
 mod storage_cmd;
 mod tone_cmd;
 mod wizard;
@@ -43,6 +44,8 @@ enum Cmd {
     Compare(compare_cmd::CompareArgs),
     /// Diz o tom de uma faixa: grave, média ou aguda, em Hz e em nota musical
     Tone(tone_cmd::ToneArgs),
+    /// Lê a legenda que o vídeo mostra na tela e lista as falas (em teste)
+    ScreenText(screen_text_cmd::ScreenTextArgs),
 }
 
 #[derive(Args)]
@@ -186,6 +189,7 @@ fn main() -> Result<()> {
         Some(Cmd::Models(args)) => models_cmd::run(args),
         Some(Cmd::Compare(args)) => compare_cmd::run(args),
         Some(Cmd::Tone(args)) => tone_cmd::run(args),
+        Some(Cmd::ScreenText(args)) => screen_text_cmd::run(args),
         Some(Cmd::Project(args)) => project_cmd::run(args),
         Some(Cmd::Video(args)) => {
             let mut a = *args;
