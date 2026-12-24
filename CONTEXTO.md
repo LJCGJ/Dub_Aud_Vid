@@ -709,3 +709,17 @@ O Leonardo ouviu o arquivo 12 e apontou voz sobreposta. Medido: 7 das 61 falas t
 
 Correção: `timing::place(inícios, durações finais)`, chamada em `fit_and_mix` depois de esticar todas as falas. A fala que não cabe recua para o silêncio anterior (até 0,6 s); se ainda invadir, a seguinte espera (até 0,8 s); pausa mínima de 0,08 s entre falas. Acima dos limites sobra sobreposição, de propósito, para a voz não se afastar da boca. Vale para qualquer vídeo, com ou sem legenda.
 Mesmo projeto remixado (`dub project redub`, 1m06s, nenhuma fala gerada de novo): 0 sobreposições; 13 falas mudaram de lugar, a maior em 0,53 s. Arquivo 12 reenviado só com essa mudança.
+
+## "A Lucia parece falar inglês de 0 a 29 s" e pedido de tom mais parecido (24/12/2026)
+
+Leonardo, sobre o arquivo 12: em alguns trechos de 0 a 29 s parece que a Lucia fala em inglês; pediu a tonalidade das vozes um pouco mais parecida com a original.
+
+Inglês: não achei pela medição. No trecho (12–41 s do original) o fundo separado não acompanha a voz (correlação de envoltória 0,09 a 0,28, sem tom de voz feminina), o whisper small só tirou "Oh, good." e "Bye." do fundo, e a mixagem só tem as falas em português. Não dá para concluir sem o ouvido dele: enviados dois áudios do trecho, só o fundo (A) e só a dublagem (B), para ele dizer em qual ouve.
+
+Tom: `dub project tune` já mede original x síntese. Neste trecho: Lucia 186,0 Hz x 181,8 Hz (tom já igual; a diferença que se ouve é timbre e interpretação); Jason 175,8 x 145,5 Hz com a voz faber (+3,28 semitons), e 163,3 Hz com a pm_santa (+1,28); policial 190,5 x 134,5 Hz com pm_alex (+4,00, ele grita; não apliquei).
+Arquivo 13 = arquivo 12 com correções feitas à mão pelos comandos do Dub: Jason com pm_santa, policial com pm_alex (era voz feminina), "I'm Jason"/"Lucia"/"Let's go have some fun" juntados ao roxo e ao verde, "Idiot." para a Lucia, e `tune --apply` no Jason e na Lucia. 33 falas refeitas.
+
+Pendências que isto mostra:
+- O primeiro personagem masculino ainda recebe a voz faber (Piper) por padrão; a decisão de 21/12 era pm_alex e pm_santa primeiro, Piper de reserva. Conferir de onde vem.
+- O perfil de tom não é aplicado sozinho no fim do trabalho; hoje é `tune --apply`, personagem por personagem.
+- Gênero pelo tom erra com quem grita (policial).
