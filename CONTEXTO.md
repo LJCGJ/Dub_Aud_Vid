@@ -763,3 +763,16 @@ Teste (fora do Dub, Chatterbox Multilingual, CPU): o motor recebe três condiç�
 - intensidade (`emotion_adv`): calculada da fala original: 0,55 + 0,2·z, com z = 0,6·(volume em relação ao normal do personagem) + 0,4·(tom em relação ao normal), limitada a 0,3–1,0.
 Nas 6 falas: Lucia "You're fucking dead!" (tom +13 semitons acima do normal dela) → 0,88; "Don't you call me crazy" (+5,5) → 0,75; Jason ficou entre 0,50 e 0,54. Todas entendidas por reconhecedor em português ("Você tá morto!" de novo virou pergunta). 21 a 36 s por fala em 2 núcleos.
 Enviado `teste_original_e_dublagem_guiada.mp3`: cada fala original seguida da dublada. Se a entonação acompanha, quem diz é o ouvido dele; eu não medi isso.
+
+## Cena inteira com o segundo motor (24/12/2026)
+
+Leonardo aprovou a amostra guiada ("muito melhor mesmo, as vozes estão ficando incríveis"). O inglês que ele ouviu no teste anterior era a fala original que eu tinha posto antes de cada dublada; as dubladas, conferidas à parte, só têm português.
+
+Arquivo 15: os 3 minutos com as 61 falas no Chatterbox, texto do arquivo 14, mixado pelo próprio Dub (áudios trocados em `audio_cache/<audio_hash>.wav` de uma cópia do projeto e `dub project redub`; trocar só em `tts/` não vale, o redub repõe a partir do cache).
+- Geração: 41 min para 61 falas em 2 núcleos (segunda tentativa com `cfg_weight` 0,8 quando a fala não cabia), mais ~17 min refazendo 13 falas.
+- Defeito do motor: em falas curtas ele às vezes gera áudio longo demais (4,0 s para "Por quê?", 4,3 s para "Sim, só estou brincando."). Regra que resolveu: refazer quando a duração passa de 0,11 s por letra + 0,5 s ou de 1,6x o tempo disponível; tentar de novo com a guia, depois sem a guia (só a voz do Dub como estilo); cortar pausas internas acima de 0,22 s; ficar com a menor. 10 das 13 melhoraram; 7 ficaram sem a guia. No fim, 54 de 61 falas seguem a fala original.
+- Encaixe: 0 sobreposições, maior deslocamento 0,52 s, mas 32 de 61 falas aceleradas acima de 1,25x. O motor fala mais devagar que o original e o esticador compensa; é o que mais tira naturalidade agora.
+- Reconhecedor em português na faixa dublada final: 60 de 61 falas encontradas (faltou "Cala a boca.", 1:00).
+- Emoção calculada: de 0,30 a 0,91, mediana 0,55.
+- O perfil de tom por personagem (`tune`) continua sendo aplicado por cima.
+Para entrar no Dub falta: rodar o motor em ONNX no Rust, a regra de refazer falas longas, um jeito de fazê-lo falar no ritmo do original (menos aceleração), e decidir os níveis de máquina.
